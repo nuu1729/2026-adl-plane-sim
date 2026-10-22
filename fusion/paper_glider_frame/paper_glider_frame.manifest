@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "",
+	"description": {
+		"": "ゴム発射式・紙貼りグライダーの骨組み(fuselage / wing / h_tail / v_tail)を生成し STL を出力"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
