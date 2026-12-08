@@ -9,7 +9,9 @@ Autodesk Fusion Python API 用(Design ワークスペースで実行)
 できるもの
     rg_body / rg_wing / rg_h_tail : 組立状態に配置した 3 部品(それぞれ別コンポーネント)
     rg_print_layout               : 同じ 3 部品を印刷向きに並べたもの(非表示)
+    新しいデザイン 3 つ(未保存)      : 部品ごとに 1 つずつ、印刷向きで(PART_DOCS)
     EXPORT_DIR に
+        body.step / wing.step / h_tail.step                … 部品ごとの STEP、印刷向き(EXPORT_STEP)
         body.stl / wing.stl / h_tail.stl                   … 印刷向き(そのままスライサーへ)
         body_assembled.stl ほか                            … 組立状態(確認・CFD 用)
         mass_properties.json                                … 実形状の質量・重心(sim/flight_sim.py --mass で使う)
@@ -41,6 +43,8 @@ import glider_geom as GG  # noqa: E402
 
 COMPONENT_PREFIX = 'rg_'
 EXPORT_STL = True
+EXPORT_STEP = True      # 部品ごとの STEP(印刷向き)を EXPORT_DIR に出す
+PART_DOCS = True        # 部品ごとに新しいデザインを開く(未保存。必要なら各自で保存・エクスポート)
 EXPORT_DIR = os.path.join(os.path.expanduser('~'), 'Desktop', 'rubber_glider_out')
 
 MM = 0.1            # mm → cm(Fusion API の内部単位)
@@ -326,6 +330,28 @@ def export_stl(design, body, path):
     em.execute(opt)
 
 
+def export_step(design, comp, path):
+    em = design.exportManager
+    em.execute(em.createSTEPExportOptions(path, comp))
+
+
+def make_part_docs(app, g, temps, step_dir, keep_open=True):
+    """部品ごとに新しいデザインを作り、印刷向きのボディを 1 つだけ入れる。
+    step_dir があればそのデザインのルートを STEP で書き出す(= 部品 1 つだけの STEP)"""
+    src = app.activeDocument
+    for name, temp in temps:
+        doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+        d = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+        d.fusionUnitsManager.distanceDisplayUnits = adsk.fusion.DistanceUnits.MillimeterDistanceUnits
+        add_body(d, None, d.rootComponent, g.copy(temp), name)
+        app.activeViewport.fit()
+        if step_dir:
+            export_step(d, d.rootComponent, os.path.join(step_dir, name + '.step'))
+        if not keep_open:
+            doc.close(False)
+    src.activate()
+
+
 def run(context):
     ui = None
     try:
@@ -371,6 +397,7 @@ def run(context):
         if occ:
             occ.isLightBulbOn = False
         app.activeViewport.fit()
+        print_temps = (('body', p_body), ('wing', p_wing), ('h_tail', p_tail))
 
         # ---- 質量・重心(PLA 換算) ------------------------------------
         mp = {}
@@ -385,8 +412,15 @@ def run(context):
             lines.append('  %-7s 約 %5.2f g   重心 X=%.1f mm' % (name, vol * P.PLA_DENSITY, cg.x * 10))
         lines.append('  合計    約 %5.2f g(おもり別)' % total)
 
-        if EXPORT_STL:
+        if EXPORT_STL or EXPORT_STEP:
             os.makedirs(EXPORT_DIR, exist_ok=True)
+        if PART_DOCS or EXPORT_STEP:
+            make_part_docs(app, g, print_temps, EXPORT_DIR if EXPORT_STEP else None, keep_open=PART_DOCS)
+            if PART_DOCS:
+                lines.append('部品ごとのデザインを 3 つ開きました(未保存、印刷向き。タブ「無題」× 3 = body / wing / h_tail の順)')
+            if EXPORT_STEP:
+                lines.append('STEP: ' + EXPORT_DIR + ' に body.step / wing.step / h_tail.step(印刷向き)')
+        if EXPORT_STL:
             for name in assembled:
                 export_stl(design, printed[name], os.path.join(EXPORT_DIR, name + '.stl'))
                 export_stl(design, assembled[name], os.path.join(EXPORT_DIR, name + '_assembled.stl'))
@@ -398,7 +432,7 @@ def run(context):
             lines.append('  *_assembled.stl … 組立状態')
             lines.append('  mass_properties.json … sim/flight_sim.py --mass に渡す')
         lines.append('')
-        lines.append('印刷: body=1 枚板(横倒し)/ wing=後縁を下に立てる・ブリム推奨・壁 1 周 / h_tail=平置き')
+        lines.append('印刷: body=1 枚板(横倒し)/ wing=後縁を下に立てる・ブリム推奨・壁 2 周 / h_tail=平置き')
         lines.append('組立: 主翼を台座に上からかぶせる → 水平尾翼をスロットへ横から差し込み中央で接着')
         lines.append('      → 機首の穴におもりを入れ、シミュレーションの重心位置に合わせる')
         ui.messageBox('\n'.join(lines))

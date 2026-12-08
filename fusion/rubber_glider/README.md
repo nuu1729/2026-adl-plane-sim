@@ -51,7 +51,8 @@ rubber_glider.py   Fusion スクリプト: 3 パーツを作って組立配置�
 ## 使い方
 
 1. Fusion → ユーティリティ → スクリプトとアドイン → `+` でこのフォルダを追加して実行
-   (`~/Desktop/rubber_glider_out/` に STL と `mass_properties.json` が出ます)
+   (`~/Desktop/rubber_glider_out/` に部品ごとの STEP・STL と `mass_properties.json` が出ます。
+   あわせて部品ごとの新しいデザインが 3 つ、印刷向きで開きます(未保存)。不要ならスクリプト冒頭の `PART_DOCS = False`)
 2. シミュレーション(numpy・matplotlib が必要)
 
 ```
