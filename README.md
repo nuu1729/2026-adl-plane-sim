@@ -4,6 +4,8 @@
 
 **▶ 公開ページ：https://nuu1729.github.io/2026-adl-plane-sim/**
 
+**▶ ゴム発射グライダー 飛行シミュレータ：https://nuu1729.github.io/2026-adl-plane-sim/glider.html**（[fusion/rubber_glider](fusion/rubber_glider) の 3D プリント機を、引き量・発射角・重心・尾翼取付角を変えてその場で飛ばせます。外部ライブラリなし）
+
 `index.html` 1 ファイルで動作します（ブラウザで開くだけ。ライブラリを CDN から読み込むためインターネット接続が必要）。WebGL2 対応ブラウザ（最新の Chrome / Edge / Safari / Firefox）で動作します。
 
 ## 物理モデル

@@ -66,6 +66,14 @@ python test_model.py                                   # VLM と機体モデル�
 
 結果は `sim/out/`(summary.txt・trajectory.csv・図)に出ます。
 
+### ブラウザ版
+
+[`glider.html`](../../glider.html)(公開: https://nuu1729.github.io/2026-adl-plane-sim/glider.html)は同じ計算を JavaScript に移植したもので、
+スライダーで条件を変えると軌跡・時間変化・機体の側面図がその場で再計算されます(1 回 1〜2 秒)。
+
+- 計算部は [`glider_engine.js`](../../glider_engine.js)。既定値 `DEFAULTS` は `glider_params.py` の写しなので、寸法を変えたら両方を直す
+- `python sim/test_web_engine.py`(Node.js が必要)で、JS 版が Python 版と同じ結果を出すかを 4 条件で確認できる
+
 ## シミュレーションのモデル
 
 | 段階 | 手法 |

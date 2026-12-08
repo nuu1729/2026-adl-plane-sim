@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ゴム発射グライダー 飛行シミュレータ</title>
+<meta name="description" content="3D プリントのゴム発射グライダーを、渦格子法と縦 3 自由度の運動方程式で飛ばすシミュレータ">
+<!--
+  計算は glider_engine.js(sim/ の Python 版と同じ結果になることを sim/test_web_engine.py で確認)。
+  このファイルは入力と描画だけ。外部ライブラリなし。
+-->
+<style>
+  :root {
+    --bg: #0a111d; --panel: #0f1828; --line: rgba(140, 170, 215, 0.2); --grid: rgba(140, 170, 215, 0.12);
+    --text: #efefef; --muted: #9c9c9c; --s1: #338ced; --s2: #e76624; --ghost: #6b7685;
+    --good: #0aac23; --warn: #d28e05; --bad: #eb6263; --radius: 10px;
+    font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+    font-size: 14px; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  a { color: var(--s1); }
+  .num { font-variant-numeric: tabular-nums; }
+  header { display: flex; align-items: baseline; gap: 14px; padding: 14px 20px 6px; flex-wrap: wrap; }
+  header h1 { font-size: 19px; margin: 0; letter-spacing: 0.03em; }
+  header span { color: var(--muted); font-size: 12.5px; }
+  header a { margin-left: auto; font-size: 12.5px; }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 14px; padding: 8px 20px 24px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+
+  /* ---------- 入力 ---------- */
+  #controls { padding: 12px 14px; position: sticky; top: 10px; max-height: calc(100vh - 20px); overflow: auto; }
+  #controls h2 { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0.06em; margin: 14px 0 6px; }
+  #controls h2:first-child { margin-top: 0; }
+  .ctl { margin: 7px 0 9px; }
+  .ctl label { display: flex; justify-content: space-between; font-size: 13px; gap: 8px; }
+  .ctl label b { font-weight: 600; }
+  .ctl input[type=range] { width: 100%; margin: 4px 0 0; accent-color: var(--s1); }
+  .ctl small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; margin-top: 1px; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  button { font: inherit; font-size: 12.5px; color: var(--text); background: #16233a; border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: rgba(92, 200, 255, 0.6); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.primary { background: #1d5fa8; border-color: #4ea3f5; }
+
+  /* ---------- 結果 ---------- */
+  #out { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  #status { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 14px; }
+  #status .icon { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; flex: none; }
+  #status .busy { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .tile { padding: 10px 12px; }
+  .tile .k { color: var(--muted); font-size: 12px; }
+  .tile .v { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .tile .v small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 2px; }
+  .tile .d { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+  .card { padding: 12px 14px; }
+  .card h3 { margin: 0 0 2px; font-size: 14px; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .legend { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+  .legend i.dash { background: repeating-linear-gradient(90deg, var(--ghost) 0 4px, transparent 4px 7px); }
+  canvas { display: block; width: 100%; }
+  .wrap { position: relative; }
+  .tip { position: absolute; pointer-events: none; background: #1a2740; border: 1px solid var(--line); border-radius: 7px;
+    padding: 6px 9px; font-size: 12px; line-height: 1.5; white-space: nowrap; display: none; z-index: 3; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .playbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+  .playbar input[type=range] { flex: 1; accent-color: var(--s2); }
+  table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  td, th { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  td.num { text-align: right; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .note { color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+  .note b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ゴム発射グライダー 飛行シミュレータ</h1>
+  <span>3D プリント 3 パーツ機(body・主翼・水平尾翼)/ 渦格子法 + 縦 3 自由度</span>
+  <a href="index.html">← 揚力ラボ(揚力の仕組み)</a>
+</header>
+<main>
+  <aside id="controls" class="panel" aria-label="条件"></aside>
+  <section id="out">
+    <div id="status" class="panel" role="status"><span class="icon"></span><span class="msg">計算中…</span><span class="busy"></span></div>
+    <div id="tiles"></div>
+    <div class="card panel">
+      <h3>発射から着地までの軌跡</h3>
+      <div class="sub">
+        <span class="legend"><i style="background:var(--s1)"></i>重心の軌跡</span>
+        <span class="legend"><i style="background:var(--s2)"></i>ゴムで加速中</span>
+        <span class="legend" id="ghostLegend" hidden><i class="dash"></i>比較用に固定した結果</span>
+        <span>機体は 6 倍に拡大して表示</span>
+      </div>
+      <div class="wrap"><canvas id="traj" height="340"></canvas><div class="tip" id="tipTraj"></div></div>
+      <div class="playbar">
+        <button id="play">▶ 再生</button>
+        <select id="speed" aria-label="再生速度"><option value="1">実時間</option><option value="0.5" selected>1/2 倍速</option><option value="0.2">1/5 倍速</option><option value="0.05">1/20 倍速(発射の瞬間)</option></select>
+        <input type="range" id="scrub" min="0" max="1000" value="1000" aria-label="時刻">
+        <span id="tnow" class="num">0.00 s</span>
+      </div>
+    </div>
+    <div class="card panel">
+      <h3>時間変化</h3>
+      <div class="sub"><span>オレンジの帯 = ゴムで加速中 / 点線 = 定常滑空(トリム)の値</span></div>
+      <div class="wrap"><canvas id="ts" height="390"></canvas><div class="tip" id="tipTs"></div></div>
+    </div>
+    <div class="card panel">
+      <h3>組み立てた機体(側面)</h3>
+      <div class="sub" id="geoSub"></div>
+      <canvas id="geo" height="230"></canvas>
+    </div>
+    <div class="card panel">
+      <details>
+        <summary>数値表・データ</summary>
+        <div style="margin-top:8px"><table id="table"></table></div>
+        <div class="btns"><button id="csv">軌跡を CSV で保存</button></div>
+      </details>
+    </div>
+    <div class="card panel note">
+      <b>計算の中身</b><br>
+      主翼(円弧キャンバー面・上反角・翼端丸め)と水平尾翼を渦格子法(VLM)で同時に解き、主翼の吹き下ろしとピッチ角速度の効果を含めています。
+      翼素ごとに cl_max で循環を頭打ちにし(失速)、局所迎角 20〜35° で平板の垂直力モデルへ切り替えます。
+      ゴムは輪ゴム 2 本並列の neo-Hookean モデル(戻り効率 80 %)で、張力は重心より下のフックにかかるため発射中に機首が上がります。
+      運動は水平・高さ・ピッチの 3 自由度(RK4)。<br>
+      <b>わかっていること・限界</b>: 浅い発射角で離脱速度がトリム速度よりずっと速いと、余ったエネルギーで引き起こしてフゴイド(速度と高度の長周期振動)になり、強すぎると失速・テールスライドします。
+      横・方向の運動(ロール・旋回)は計算していません。ゴムの値は仮定なので、実測して合わせると信頼性が上がります。
+      形状と寸法は <a href="fusion/rubber_glider/README.md">fusion/rubber_glider</a>、Python 版は <a href="sim/">sim/</a>。
+    </div>
+  </section>
+</main>
+
+<script src="glider_engine.js"></script>
+<script>
+'use strict';
+const E = window.GliderEngine;
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = { s1: css('--s1'), s2: css('--s2'), ghost: css('--ghost'), text: css('--text'), muted: css('--muted'),
+  grid: css('--grid'), line: css('--line'), good: css('--good'), warn: css('--warn'), bad: css('--bad'), panel: css('--panel') };
+
+// ------------------------------------------------------------------
+//  入力
+// ------------------------------------------------------------------
+const CONTROLS = [
+  ['発射', [
+    ['PULL', 'ゴムの引き量', 100, 400, 10, (v) => v.toFixed(0) + ' mm'],
+    ['LAUNCH_ANGLE_DEG', '発射角', 0, 80, 1, (v) => v.toFixed(0) + '°', 'ゴムを引く向き = 放す瞬間の機体姿勢'],
+    ['LAUNCH_HEIGHT', '手(アンカー)の高さ', 1000, 2000, 50, (v) => (v / 1000).toFixed(2) + ' m'],
+  ]],
+  ['ゴム(輪ゴム 1 本を 2 本並列で引く)', [
+    ['RUBBER_E_MPA', 'ヤング率', 0.8, 3.0, 0.1, (v) => v.toFixed(1) + ' MPa', '仮定値。ばねばかりで実測して合わせる'],
+    ['RUBBER_WIDTH', '幅', 2, 8, 0.5, (v) => v.toFixed(1) + ' mm'],
+  ]],
+  ['重心', [
+    ['STATIC_MARGIN', '静安定余裕', 0.02, 0.30, 0.01, (v) => (v * 100).toFixed(0) + ' %', '重心が中立点より平均翼弦の何 % 前か。おもり量はこれから自動で決まる'],
+  ]],
+  ['機体', [
+    ['WING_T', '主翼の板厚', 0.45, 1.5, 0.05, (v) => v.toFixed(2) + ' mm', '厚いほど重く、離脱速度が下がりトリム速度が上がる'],
+    ['WING_CAMBER', '主翼のキャンバー', 0, 0.06, 0.005, (v) => (v * 100).toFixed(1) + ' %'],
+    ['WING_SPAN', '主翼スパン', 180, 320, 10, (v) => v.toFixed(0) + ' mm'],
+    ['HT_INCIDENCE_DEG', '水平尾翼の取付角', -3, 6, 0.1, (v) => v.toFixed(1) + '°', '大きいほど機首下げ → 速く飛ぶ(トリム CL が下がる)'],
+  ]],
+];
+const params = {};
+const resetVals = {};
+function buildControls() {
+  const box = $('controls');
+  for (const [title, items] of CONTROLS) {
+    const h = document.createElement('h2'); h.textContent = title; box.appendChild(h);
+    for (const [key, label, min, max, step, fmt, help] of items) {
+      const v = E.DEFAULTS[key]; params[key] = v; resetVals[key] = v;
+      const d = document.createElement('div'); d.className = 'ctl';
+      d.innerHTML = `<label for="c_${key}">${label}<b class="num" id="v_${key}"></b></label>
+        <input type="range" id="c_${key}" min="${min}" max="${max}" step="${step}" value="${v}">${help ? `<small>${help}</small>` : ''}`;
+      box.appendChild(d);
+      const inp = d.querySelector('input'), out = d.querySelector('b');
+      const show = () => { out.textContent = fmt(+inp.value); };
+      show();
+      inp.addEventListener('input', () => { params[key] = +inp.value; show(); schedule(); });
+      inp._show = show;
+    }
+    if (title === '機体') {
+      const d = document.createElement('div'); d.className = 'ctl';
+      d.innerHTML = `<label for="c_cl">尾翼角の自動調整: 目標トリム CL<b class="num" id="v_cl"></b></label>
+        <input type="range" id="c_cl" min="0.2" max="0.8" step="0.01" value="0.45">
+        <small>定常滑空の揚力係数がこの値になる取付角を探す(重心は上の値のまま)</small>`;
+      box.appendChild(d);
+      const inp = d.querySelector('input'); const sh = () => { $('v_cl').textContent = (+inp.value).toFixed(2); }; sh();
+      inp.addEventListener('input', sh);
+    }
+  }
+  const b = document.createElement('div'); b.className = 'btns';
+  b.innerHTML = '<button id="tune">尾翼角を自動調整</button><button id="pin">比較用に固定</button><button id="reset">既定値に戻す</button>';
+  box.appendChild(b);
+  $('tune').onclick = () => {
+    busy('尾翼角を探しています…');
+    setTimeout(() => {
+      const it = E.tuneTail(params, +$('c_cl').value, 12);
+      setParam('HT_INCIDENCE_DEG', Math.round(it * 10) / 10);
+      run();
+    }, 30);
+  };
+  $('pin').onclick = () => { if (result) { ghost = result; $('ghostLegend').hidden = false; draw(); } };
+  $('reset').onclick = () => { for (const k in resetVals) setParam(k, resetVals[k]); $('c_cl').value = 0.45; $('v_cl').textContent = '0.45'; schedule(); };
+}
+function setParam(k, v) { params[k] = v; const inp = $('c_' + k); inp.value = v; inp._show(); }
+
+// ------------------------------------------------------------------
+//  計算
+// ------------------------------------------------------------------
+let result = null, ghost = null, timer = null, hover = null, playT = null, playing = false;
+function busy(msg) { $('status').querySelector('.busy').textContent = msg; }
+function schedule() { clearTimeout(timer); busy('計算中…'); timer = setTimeout(run, 250); }
+function run() {
+  try {
+    const gl = new E.Glider(params);
+    const tr = gl.trim();
+    const rec = E.simulate(gl);
+    result = { gl, tr, rec, params: Object.assign({}, params) };
+    playT = rec.t[rec.t.length - 1];
+    hover = null;
+    busy('');
+    render();
+  } catch (e) {
+    busy('計算に失敗しました: ' + e.message);
+    console.error(e);
+  }
+}
+
+function classify(s) {
+  if (s.loops > 0) return ['bad', '!', '宙返り・回転してしまう'];
+  if ((s.alpha_max || 0) > 15) return ['bad', '!', '発射後に失速する(最大迎角 ' + s.alpha_max.toFixed(0) + '°)'];
+  if ((s.gamma_max || 0) > 45) return ['warn', '!', '急上昇してから降りる(最大上昇角 ' + s.gamma_max.toFixed(0) + '°)'];
+  return ['good', '✓', '失速・宙返りなしで滑空に移る'];
+}
+
+function render() {
+  const { gl, tr, rec } = result, s = rec.summary, P = gl.P;
+  const [cls, icon, msg] = classify(s);
+  const st = $('status');
+  st.querySelector('.icon').style.background = C[cls];
+  st.querySelector('.icon').textContent = icon;
+  st.querySelector('.msg').textContent = msg;
+  const capOk = gl.ballast <= gl.ballastCapacity;
+  const tiles = [
+    ['飛行時間', s.flight_time.toFixed(1), 's', ''],
+    ['水平距離', s.distance.toFixed(1), 'm', ''],
+    ['最高高度', s.max_height.toFixed(1), 'm', '発射 ' + s.launch_height.toFixed(1) + ' m'],
+    ['離脱速度', s.v_release ? s.v_release.toFixed(1) : '—', 'm/s', s.theta_release !== null ? '離脱時の姿勢 ' + s.theta_release.toFixed(0) + '°' : ''],
+    ['トリム速度', tr && isFinite(tr.V) ? tr.V.toFixed(1) : '—', 'm/s', tr && isFinite(tr.LD) ? '滑空比 ' + tr.LD.toFixed(1) + '・CL ' + tr.CL.toFixed(2) : 'トリムしない'],
+    ['総質量', (gl.mass * 1e3).toFixed(1), 'g', 'おもり ' + gl.ballast.toFixed(1) + ' g' + (capOk ? '' : '(穴に入らない)')],
+  ];
+  $('tiles').innerHTML = tiles.map(([k, v, u, d]) => `<div class="tile panel"><div class="k">${k}</div><div class="v num">${v}<small>${u}</small></div><div class="d num">${d}</div></div>`).join('');
+  const cgFromLE = gl.cgMM[0] - P.WING_LE_X;
+  $('geoSub').innerHTML = `<span>重心: 主翼前縁から ${cgFromLE.toFixed(1)} mm(翼弦の ${(cgFromLE / P.WING_CHORD * 100).toFixed(0)} %)</span>
+    <span>中立点: 前縁から ${(gl.npX * 1e3 - P.WING_LE_X).toFixed(1)} mm</span><span>静安定余裕 ${(gl.staticMargin * 100).toFixed(0)} %</span>`;
+  const rows = [
+    ['部品の質量', Object.entries(gl.parts).map(([k, p]) => `${{ body: 'body', wing: '主翼', h_tail: '水平尾翼' }[k]} ${p.mass.toFixed(2)} g`).join(' / ')],
+    ['おもり', `${gl.ballast.toFixed(2)} g(機首穴に鉛を満たすと ${gl.ballastCapacity.toFixed(1)} g)`],
+    ['重心 / 中立点(機首から)', `${gl.cgMM[0].toFixed(1)} mm / ${(gl.npX * 1e3).toFixed(1)} mm`],
+    ['主翼面積・平均翼弦', `${(gl.S * 1e4).toFixed(0)} cm² ・ ${(gl.MAC * 1e3).toFixed(1)} mm`],
+    ['トリム', tr && isFinite(tr.V) ? `迎角 ${tr.alpha.toFixed(1)}° CL ${tr.CL.toFixed(2)} CD ${tr.CD.toFixed(3)} 滑空比 ${tr.LD.toFixed(1)} 沈下 ${tr.sink.toFixed(2)} m/s` : 'トリムしない'],
+    ['ゴム', `蓄積 ${s.rubber_energy_J.toFixed(2)} J → 戻り ${s.rubber_energy_returned_J.toFixed(2)} J → 機体の運動エネルギー ${s.KE_release_J.toFixed(2)} J`],
+    ['発射', s.t_release ? `離脱 ${(s.t_release * 1e3).toFixed(0)} ms 後 ${s.v_release.toFixed(1)} m/s、離脱時の姿勢 ${s.theta_release.toFixed(1)}°` : '—'],
+    ['離脱後', `最大迎角 ${(s.alpha_max || 0).toFixed(1)}° 最低速度 ${(s.v_min || 0).toFixed(1)} m/s 最大上昇角 ${(s.gamma_max || 0).toFixed(0)}°`],
+    ['飛行', `${s.flight_time.toFixed(2)} s・${s.distance.toFixed(1)} m・最高 ${s.max_height.toFixed(2)} m`],
+  ];
+  $('table').innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td class="num">${v}</td></tr>`).join('');
+  draw();
+}
+
+// ------------------------------------------------------------------
+//  描画ヘルパー
+// ------------------------------------------------------------------
+function setup(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = +cv.getAttribute('height');
+  cv.style.height = h + 'px';
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  ctx.font = '11.5px system-ui, sans-serif';
+  return { ctx, w, h };
+}
+function niceTicks(lo, hi, n = 6) {
+  const span = hi - lo || 1, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function axes(ctx, box, xr, yr, xl, yl) {
+  const { x0, y0, w, h } = box;
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.fillStyle = C.muted;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const v of niceTicks(yr[0], yr[1], Math.max(2, Math.round(h / 45)))) {
+    const y = y0 + h - (v - yr[0]) / (yr[1] - yr[0]) * h;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + w, y); ctx.stroke(); ctx.fillText(String(v), x0 - 6, y);
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  if (xr) for (const v of niceTicks(xr[0], xr[1], Math.max(3, Math.round(w / 80)))) {
+    const x = x0 + (v - xr[0]) / (xr[1] - xr[0]) * w;
+    ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); ctx.stroke(); ctx.fillText(String(v), x, y0 + h + 5);
+  }
+  if (xl) { ctx.fillText(xl, x0 + w / 2, y0 + h + 20); }
+  if (yl) { ctx.save(); ctx.translate(x0 - 40, y0 + h / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = 'middle'; ctx.fillText(yl, 0, 0); ctx.restore(); }
+}
+
+// 機体の側面シルエット(機体座標 mm → 世界座標 m、拡大率 k)
+function silhouette(gl, X, H, thDeg, k) {
+  const P = gl.P, cg = gl.cgMM, th = thDeg * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+  const pt = (bx, bz) => { bx = (bx - cg[0]) * 1e-3 * k; bz = (bz - cg[2]) * 1e-3 * k; return [X - bx * c - bz * s, H - bx * s + bz * c]; };
+  const wle = gl.geo.wingToAsm(0, 0, gl.geo.camberZ(0)), wte = gl.geo.wingToAsm(P.WING_CHORD, 0, 0);
+  const wmid = gl.geo.wingToAsm(P.WING_CHORD / 2, 0, gl.geo.camberZ(P.WING_CHORD / 2));
+  return {
+    body: [pt(P.NOSE_CX - P.NOSE_R, P.NOSE_CZ), pt(P.NOSE_CX, P.NOSE_CZ + P.NOSE_R * 0.7), pt(P.BODY_LEN - P.FIN_ROOT, 0), pt(P.BODY_LEN - P.FIN_TIP, P.FIN_H), pt(P.BODY_LEN, P.FIN_H), pt(P.BODY_LEN, gl.geo.boomBottom(P.BODY_LEN)), pt(P.NOSE_CX, P.NOSE_CZ - P.NOSE_R * 0.8)],
+    wing: [pt(wle[0], wle[2]), pt(wmid[0], wmid[2]), pt(wte[0], wte[2])],
+    tail: [pt(gl.geo.HT_LE_X, P.HT_Z), pt(P.BODY_LEN - P.HT_TE_MARGIN, P.HT_Z - P.HT_CHORD * Math.sin(P.HT_INCIDENCE_DEG * Math.PI / 180))],
+  };
+}
+
+// ------------------------------------------------------------------
+//  軌跡
+// ------------------------------------------------------------------
+let trajMap = null;
+function drawTraj() {
+  const { ctx, w, h } = setup($('traj'));
+  if (!result) return;
+  const recs = [result.rec].concat(ghost && ghost !== result ? [ghost.rec] : []);
+  let xmin = Infinity, xmax = -Infinity, ymax = 0;
+  for (const r of recs) for (let i = 0; i < r.t.length; i++) { xmin = Math.min(xmin, r.X[i]); xmax = Math.max(xmax, r.X[i]); ymax = Math.max(ymax, r.H[i]); }
+  xmin = Math.min(xmin, -1); xmax = Math.max(xmax, 5); ymax = Math.max(ymax, 2);
+  const box = { x0: 50, y0: 10, w: w - 64, h: h - 44 };
+  // 縦横同じ縮尺
+  const sc = Math.min(box.w / (xmax - xmin) / 1.04, box.h / (ymax * 1.15));
+  const xr = [xmin - 0.02 * (xmax - xmin), xmin - 0.02 * (xmax - xmin) + box.w / sc], yr = [0, box.h / sc];
+  const X = (x) => box.x0 + (x - xr[0]) * sc, Y = (y) => box.y0 + box.h - y * sc;
+  trajMap = { X, Y };
+  axes(ctx, box, xr, yr, '水平距離 [m]', '高さ [m]');
+  ctx.strokeStyle = C.muted; ctx.beginPath(); ctx.moveTo(box.x0, Y(0)); ctx.lineTo(box.x0 + box.w, Y(0)); ctx.stroke();
+  ctx.save(); ctx.beginPath(); ctx.rect(box.x0, box.y0, box.w, box.h); ctx.clip();
+  if (ghost && ghost !== result) {
+    const r = ghost.rec; ctx.setLineDash([5, 4]); ctx.strokeStyle = C.ghost; ctx.lineWidth = 2; ctx.beginPath();
+    r.t.forEach((_, i) => (i ? ctx.lineTo(X(r.X[i]), Y(r.H[i])) : ctx.moveTo(X(r.X[i]), Y(r.H[i])))); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const r = result.rec, iEnd = idxAt(r, playT);
+  ctx.lineWidth = 2; ctx.strokeStyle = C.s1; ctx.beginPath();
+  for (let i = 0; i <= iEnd; i++) (i ? ctx.lineTo(X(r.X[i]), Y(r.H[i])) : ctx.moveTo(X(r.X[i]), Y(r.H[i]))); ctx.stroke();
+  ctx.strokeStyle = C.s2; ctx.lineWidth = 3.5; ctx.beginPath();
+  for (let i = 0; i <= iEnd && r.rubber[i]; i++) (i ? ctx.lineTo(X(r.X[i]), Y(r.H[i])) : ctx.moveTo(X(r.X[i]), Y(r.H[i]))); ctx.stroke();
+  // 手(アンカー)
+  const ax = X(0), ay = Y(result.gl.P.LAUNCH_HEIGHT / 1000);
+  ctx.fillStyle = C.muted; ctx.beginPath(); ctx.arc(ax, ay, 3, 0, 7); ctx.fill();
+  // ゴム(加速中のみ)
+  const i = Math.min(iEnd, r.t.length - 1);
+  if (r.rubber[i]) {
+    const gl = result.gl, hk = gl.hookPointMM(), th = r.theta[i] * Math.PI / 180, bx = (hk[0] - gl.cgMM[0]) * 1e-3, bz = (hk[2] - gl.cgMM[2]) * 1e-3;
+    const hx = r.X[i] - bx * Math.cos(th) - bz * Math.sin(th), hy = r.H[i] - bx * Math.sin(th) + bz * Math.cos(th);
+    ctx.strokeStyle = C.s2; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(X(hx), Y(hy)); ctx.stroke();
+  }
+  // 機体
+  const sil = silhouette(result.gl, r.X[i], r.H[i], r.theta[i], 6);
+  const poly = (pts, fill, stroke, lw) => { ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); if (fill) { ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); } };
+  poly(sil.body, '#9aa7b4', null);
+  poly(sil.wing, null, C.s1, 2.5);
+  poly(sil.tail, null, C.s2, 2.5);
+  // 注記
+  const imax = r.H.indexOf(Math.max(...r.H));
+  ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  ctx.fillText('最高 ' + r.H[imax].toFixed(1) + ' m', X(r.X[imax]) + 6, Y(r.H[imax]) - 4);
+  const n = r.t.length - 1; ctx.textAlign = 'right';
+  ctx.fillText('着地 ' + r.t[n].toFixed(1) + ' s・' + (r.X[n] - r.X[0]).toFixed(1) + ' m', X(r.X[n]) - 4, Y(0) - 6);
+  if (hover !== null) { ctx.fillStyle = C.text; ctx.beginPath(); ctx.arc(X(r.X[hover]), Y(r.H[hover]), 5, 0, 7); ctx.fill(); ctx.strokeStyle = C.panel; ctx.lineWidth = 2; ctx.stroke(); }
+  ctx.restore();
+}
+
+// ------------------------------------------------------------------
+//  時系列(3 段の小さなグラフ、時間軸共通)
+// ------------------------------------------------------------------
+let tsMap = null;
+function drawTs() {
+  const { ctx, w, h } = setup($('ts'));
+  if (!result) return;
+  const r = result.rec, tr = result.tr, T = r.t[r.t.length - 1];
+  const tmax = Math.max(T, ghost && ghost !== result ? ghost.rec.t[ghost.rec.t.length - 1] : 0);
+  const wrap = (v) => ((v + 180) % 360 + 360) % 360 - 180;
+  const rows = [
+    ['速度 [m/s]', (rr, i) => rr.V[i], tr && isFinite(tr.V) ? tr.V : null],
+    ['ピッチ姿勢 θ [°]', (rr, i) => wrap(rr.theta[i]), null],
+    ['迎角 α [°]', (rr, i) => rr.alpha[i], tr ? tr.alpha : null],
+  ];
+  const x0 = 56, wplot = w - x0 - 12, gap = 26, hrow = (h - 42 - gap * (rows.length - 1)) / rows.length;
+  const X = (t) => x0 + t / tmax * wplot;
+  tsMap = { X, x0, wplot, tmax };
+  const iRelEnd = r.rubber.lastIndexOf(1);
+  rows.forEach(([label, f, ref], k) => {
+    const y0 = 4 + k * (hrow + gap);
+    let lo = Infinity, hi = -Infinity;
+    const all = [r].concat(ghost && ghost !== result ? [ghost.rec] : []);
+    for (const rr of all) for (let i = 0; i < rr.t.length; i++) { const v = f(rr, i); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (ref !== null) { lo = Math.min(lo, ref); hi = Math.max(hi, ref); }
+    const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+    const Y = (v) => y0 + hrow - (v - lo) / (hi - lo) * hrow;
+    axes(ctx, { x0, y0, w: wplot, h: hrow }, k === rows.length - 1 ? [0, tmax] : null, [lo, hi], k === rows.length - 1 ? '時間 [s]' : null, null);
+    ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(label, x0 + 4, y0 + 2);
+    if (iRelEnd > 0) { ctx.fillStyle = 'rgba(231,102,36,0.18)'; ctx.fillRect(X(0), y0, Math.max(2, X(r.t[iRelEnd]) - X(0)), hrow); }
+    if (ref !== null) { ctx.setLineDash([4, 4]); ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, Y(ref)); ctx.lineTo(x0 + wplot, Y(ref)); ctx.stroke(); ctx.setLineDash([]); }
+    const line = (rr, col, dash) => { ctx.setLineDash(dash || []); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); let prev = null;
+      for (let i = 0; i < rr.t.length; i++) { const v = f(rr, i); const jump = prev !== null && k === 1 && Math.abs(v - prev) > 180; (i && !jump) ? ctx.lineTo(X(rr.t[i]), Y(v)) : ctx.moveTo(X(rr.t[i]), Y(v)); prev = v; }
+      ctx.stroke(); ctx.setLineDash([]); };
+    if (ghost && ghost !== result) line(ghost.rec, C.ghost, [5, 4]);
+    line(r, C.s1);
+    if (hover !== null) { ctx.fillStyle = C.text; ctx.beginPath(); ctx.arc(X(r.t[hover]), Y(f(r, hover)), 4, 0, 7); ctx.fill(); }
+  });
+  if (hover !== null) { ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(r.t[hover]), 4); ctx.lineTo(X(r.t[hover]), h - 38); ctx.stroke(); }
+}
+
+// ------------------------------------------------------------------
+//  機体の側面図
+// ------------------------------------------------------------------
+function drawGeo() {
+  const { ctx, w, h } = setup($('geo'));
+  if (!result) return;
+  const gl = result.gl, P = gl.P;
+  const xr = [-5, P.BODY_LEN + 5], zr = [-22, P.FIN_H + 6];
+  const sc = Math.min((w - 20) / (xr[1] - xr[0]), (h - 20) / (zr[1] - zr[0]));
+  const ox = (w - (xr[1] - xr[0]) * sc) / 2;
+  const X = (x) => ox + (x - xr[0]) * sc, Y = (z) => 10 + (zr[1] - z) * sc;
+  const shape = (s) => { ctx.beginPath(); if (s[0] === 'circle') ctx.arc(X(s[1]), Y(s[2]), s[3] * sc, 0, 7); else s[1].forEach(([x, z], i) => (i ? ctx.lineTo(X(x), Y(z)) : ctx.moveTo(X(x), Y(z)))); ctx.closePath(); };
+  for (const [op, s] of gl.geo.bodyOps()) { shape(s); ctx.fillStyle = op === 'add' ? '#9aa7b4' : C.panel; ctx.fill(); }
+  const g = gl.surfaces[0].grid, j = Math.floor(g[0].length / 2);
+  ctx.strokeStyle = C.s1; ctx.lineWidth = 3; ctx.beginPath(); g.forEach((row, i) => (i ? ctx.lineTo(X(row[j][0] * 1e3), Y(row[j][2] * 1e3)) : ctx.moveTo(X(row[j][0] * 1e3), Y(row[j][2] * 1e3)))); ctx.stroke();
+  const gt = gl.surfaces[1].grid, jt = Math.floor(gt[0].length / 2);
+  ctx.strokeStyle = C.s2; ctx.beginPath(); gt.forEach((row, i) => (i ? ctx.lineTo(X(row[jt][0] * 1e3), Y(row[jt][2] * 1e3)) : ctx.moveTo(X(row[jt][0] * 1e3), Y(row[jt][2] * 1e3)))); ctx.stroke();
+  const mark = (x, z, col, label, dy, shapeFn) => { ctx.fillStyle = col; ctx.strokeStyle = C.panel; ctx.lineWidth = 2; shapeFn(X(x), Y(z)); ctx.fill(); ctx.stroke(); ctx.fillStyle = C.text; ctx.textAlign = 'center'; ctx.textBaseline = dy < 0 ? 'bottom' : 'top'; ctx.fillText(label, X(x), Y(z) + dy); };
+  mark(gl.cgMM[0], gl.cgMM[2], C.text, '重心', 9, (x, y) => { ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); });
+  mark(gl.npX * 1e3, gl.cgMM[2], C.s2, '中立点', -9, (x, y) => { ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); });
+  const hk = gl.hookPointMM();
+  mark(hk[0], hk[2], C.muted, 'フック', 8, (x, y) => { ctx.beginPath(); ctx.moveTo(x - 5, y - 6); ctx.lineTo(x + 5, y - 6); ctx.lineTo(x, y + 2); ctx.closePath(); });
+  ctx.fillStyle = C.text; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillText('おもり ' + gl.ballast.toFixed(1) + ' g', X(P.NOSE_CX), Y(P.NOSE_CZ - P.NOSE_R) + 4);
+}
+
+function draw() { drawTraj(); drawTs(); drawGeo(); $('tnow').textContent = (playT || 0).toFixed(2) + ' s'; if (result) $('scrub').value = Math.round(playT / result.rec.t[result.rec.t.length - 1] * 1000); }
+
+function idxAt(r, t) { let lo = 0, hi = r.t.length - 1; if (t >= r.t[hi]) return hi; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (r.t[m] <= t) lo = m; else hi = m; } return lo; }
+
+// ------------------------------------------------------------------
+//  ホバー(ツールチップ)と再生
+// ------------------------------------------------------------------
+function tipHTML(i) {
+  const r = result.rec;
+  return `<b class="num">t = ${r.t[i].toFixed(2)} s</b>${r.rubber[i] ? '(ゴムで加速中)' : ''}<br>
+    <span class="num">高さ ${r.H[i].toFixed(2)} m・距離 ${(r.X[i] - r.X[0]).toFixed(1)} m</span><br>
+    <span class="num">速度 ${r.V[i].toFixed(1)} m/s・迎角 ${r.alpha[i].toFixed(1)}°</span><br>
+    <span class="num">姿勢 ${(((r.theta[i] + 180) % 360 + 360) % 360 - 180).toFixed(0)}°・上昇角 ${r.gamma[i].toFixed(0)}°</span>`;
+}
+function showTip(el, cv, i, px, py) {
+  el.innerHTML = tipHTML(i); el.style.display = 'block';
+  const wv = cv.clientWidth, tw = el.offsetWidth;
+  el.style.left = Math.min(px + 14, wv - tw - 4) + 'px'; el.style.top = Math.max(py - 70, 0) + 'px';
+}
+$('traj').addEventListener('mousemove', (e) => {
+  if (!result || !trajMap) return;
+  const rect = e.target.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top, r = result.rec;
+  let best = null, bd = 24 * 24;
+  for (let i = 0, n = idxAt(r, playT); i <= n; i++) { const dx = trajMap.X(r.X[i]) - mx, dy = trajMap.Y(r.H[i]) - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
+  hover = best; drawTraj(); drawTs();
+  if (best === null) $('tipTraj').style.display = 'none'; else showTip($('tipTraj'), e.target, best, mx, my);
+});
+$('ts').addEventListener('mousemove', (e) => {
+  if (!result || !tsMap) return;
+  const rect = e.target.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top, r = result.rec;
+  const t = (mx - tsMap.x0) / tsMap.wplot * tsMap.tmax;
+  if (t < 0 || t > r.t[r.t.length - 1]) { hover = null; $('tipTs').style.display = 'none'; drawTs(); drawTraj(); return; }
+  hover = idxAt(r, t); drawTs(); drawTraj(); showTip($('tipTs'), e.target, hover, mx, my);
+});
+for (const id of ['traj', 'ts']) $(id).addEventListener('mouseleave', () => { hover = null; $('tipTraj').style.display = 'none'; $('tipTs').style.display = 'none'; draw(); });
+
+let lastFrame = 0;
+function frame(ts) {
+  if (!playing || !result) return;
+  const dt = lastFrame ? (ts - lastFrame) / 1000 : 0; lastFrame = ts;
+  const T = result.rec.t[result.rec.t.length - 1];
+  playT = Math.min(T, playT + dt * +$('speed').value);
+  draw();
+  if (playT >= T) { playing = false; $('play').textContent = '▶ 再生'; return; }
+  requestAnimationFrame(frame);
+}
+$('play').onclick = () => {
+  if (!result) return;
+  if (playing) { playing = false; $('play').textContent = '▶ 再生'; return; }
+  if (playT >= result.rec.t[result.rec.t.length - 1]) playT = 0;
+  playing = true; lastFrame = 0; $('play').textContent = '❚❚ 停止'; requestAnimationFrame(frame);
+};
+$('scrub').addEventListener('input', (e) => { if (!result) return; playing = false; $('play').textContent = '▶ 再生'; playT = +e.target.value / 1000 * result.rec.t[result.rec.t.length - 1]; draw(); });
+$('csv').onclick = () => {
+  if (!result) return;
+  const r = result.rec, keys = ['t', 'X', 'H', 'theta', 'V', 'alpha', 'gamma', 'q', 'rubber'];
+  const lines = ['t_s,x_m,h_m,theta_deg,V_mps,alpha_deg,gamma_deg,q_degps,rubber_attached'];
+  for (let i = 0; i < r.t.length; i++) lines.push(keys.map((k) => +r[k][i].toFixed(5)).join(','));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'trajectory.csv'; a.click();
+};
+window.addEventListener('resize', () => draw());
+
+buildControls();
+busy('計算中…');
+setTimeout(run, 30);
+</script>
+</body>
+</html>
