@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "",
+	"description": {
+		"": "ゴム発射式 3D プリント・グライダー(body / wing / h_tail)を生成・組立し、印刷向き STL と質量特性を出力"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
