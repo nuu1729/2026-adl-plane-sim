@@ -13,7 +13,9 @@
     揚力傾斜は揚力線理論の 3 次元値、ゼロ揚力角は薄翼理論、断面抗力は aero.py と同じ経験式。
     胴体: 抗力(Raymer)+ Munk の不安定モーメント(aero.py の K_f と同じ大きさ)+ 横流れ抗力。
     プロペラ: aero.py の翼素運動量理論の表(推力・トルク)。ゴムトルクの反作用・ジャイロ効果・
-    後流(軸方向の増速と旋回流)を翼素に加える。ゴムが切れるとフリーホイールで空転。
+    後流(軸方向の増速と旋回流)を翼素に加える。ゴムはノーズのボスを通ってハブのピンに直接掛かる(軸なし)ので、
+    ハブの当たり面の摩擦でトルクの一部を失い、ゴムがほどけるとプロペラは止まる(フリーホイールなし)。
+    止まったプロペラは羽根の抗力(aero.py と同じ CD)を推力線の後ろ向きに出す。
     射出: ゴム式パチンコのゴムを線形ばね(戻り効率 0.8)とし、射出速度が指定値になるようばね定数を合わせる。
 
 座標
@@ -145,7 +147,7 @@ class Airplane:
                                   np.diag([m / 2 * L * L / 12, 0, m / 2 * L * L / 12])))
                 continue
             if name == 'rubber_motor':
-                L = P.MOTOR_PEG_X - P.SHAFT_HOOK_X
+                L = PT.D['MOTOR_HOOK_DIST']
                 I = np.diag([0, m * L * L / 12, m * L * L / 12])
             items.append((m, np.array([x, 0.0, z]), I))
         mb = R['ballast'] if cfg['ballast_g'] is None else cfg['ballast_g']
@@ -291,8 +293,9 @@ class Airplane:
         self.hook_cad = np.array(hk, float)
         self.r_hook = self.to_body(hk)
         self.hook_behind_prop = True          # フックはプロペラより後ろ → ゴムがプロペラ面を横切る
-        self.Q_fric = 0.05e-3
-        self.Q_dis = 0.03 * self.rub.Q_max                    # これより弱いとフリーホイールのばねが勝つ
+        self.k_fric = self.rub.hub_friction()                 # ハブの当たり面の摩擦で失うトルクの割合
+        self.Q_dis = 0.03 * self.rub.Q_max                    # これより弱いとプロペラは止まる(残りの巻数は使えない)
+        self.prop_lock = True                                 # フリーホイールなし: ゴムが切れたらプロペラは止まる
 
     def rubber_torque(self, N):
         return self.rub.torque(N)
@@ -313,7 +316,7 @@ class Airplane:
         vp = v + np.cross(w, self.r_prop) - wind_B
         Vax = float(vp @ self.t_hat)
         T, Qa = self.prop.perf(max(Vax, 0.0), Om / (2 * math.pi))
-        Qr = self.rubber_torque(N) if engaged else 0.0
+        Qr = self.rubber_torque(N) * (1 - self.k_fric) if engaged else 0.0
 
         # --- 翼素 ---
         vr = v + np.cross(w, self.r) - wind_B                 # 翼素の対気速度(機体軸)
@@ -429,10 +432,12 @@ class Airplane:
         dx[IX_Q] = 0.5 * np.array([-q1 * p - q2 * qq - q3 * r, q0 * p + q2 * r - q3 * qq,
                                    q0 * qq - q1 * r + q3 * p, q0 * r + q1 * qq - q2 * p])
         dx[IX_W] = self.I_inv @ (M - np.cross(w, self.I @ w + Hp))
-        Qnet = aux['Qr'] - aux['Qa'] - (self.Q_fric if Om > 0 else 0.0)
+        Qnet = aux['Qr'] - aux['Qa']
         dOm = Qnet / self.Ip
         if x[IX_OM] <= 0 and dOm < 0:
             dOm = 0.0
+        if not engaged and self.prop_lock:
+            dOm = 0.0             # ゴムがほどけたらプロペラは止まる(simulate で Ω = 0 にする)
         if aux['Fband'] > 0 and band is not None and band.get('locks_prop', True):
             dOm = 0.0             # 張ったパチンコのゴムがプロペラ面を横切り、羽根を止めている
         dx[IX_OM] = dOm
@@ -563,6 +568,8 @@ def simulate(ac, v0=9.5, angle=30.0, bank=0.0, heading=0.0, h0=1.5, t_end=60.0, 
                     break
         if engaged and (x[IX_N] <= 0 or ac.rubber_torque(x[IX_N]) < ac.Q_dis):
             engaged = False
+            if ac.prop_lock:
+                x[IX_OM] = 0.0
             ev['t_motor_end'] = t
             ev['h_motor_end'] = -x[IX_POS][2]
             ev['x_motor_end'] = float(x[IX_POS][0])
@@ -624,11 +631,14 @@ def state_from(ac, u, v, w, p, q, r, phi, th, Om=0.0, eps=0.0, N=0.0, h=50.0):
 
 
 def trim_glide(ac, V_guess=7.2):
-    """プロペラ空転・直線定常滑空(縦の釣り合い)。未知数 u, w, θ, Ω, ε"""
-    z = np.array([V_guess, V_guess * 0.05, -0.12, 2 * math.pi * 30, 0.05])
+    """ゴムが切れた後の直線定常滑空(縦の釣り合い)。未知数 u, w, θ, Ω, ε
+    (プロペラが止まる設定では Ω = 0 のまま動かない)"""
+    z = np.array([V_guess, V_guess * 0.05, -0.12, 0.0 if ac.prop_lock else 2 * math.pi * 30, 0.05])
 
     def res(z):
         u, w, th, Om, eps = z
+        if ac.prop_lock:
+            Om = 0.0
         x = state_from(ac, u, 0, w, 0, 0, 0, 0, th, Om, eps)
         dx, aux = ac.deriv(x, False, None, np.zeros(3))
         return np.array([dx[3], dx[5], dx[11], dx[IX_OM] * 1e-4, dx[IX_EPS]]), aux
@@ -649,6 +659,8 @@ def trim_glide(ac, V_guess=7.2):
             lam *= 0.5
         z = z + lam * step
     u, w, th, Om, eps = z
+    if ac.prop_lock:
+        Om = 0.0
     x = state_from(ac, u, 0, w, 0, 0, 0, 0, th, Om, eps)
     _, aux = ac.deriv(x, False, None, np.zeros(3))
     V = math.hypot(u, w)
@@ -666,19 +678,30 @@ def trim_glide(ac, V_guess=7.2):
 
 
 def retrim_incidence(over, CL=0.70, lo=-5.0, hi=2.0):
-    """設定 over のもとで、プロペラ空転の滑空が CL になる水平尾翼取付角 [°](二分法)。
+    """設定 over のもとで、ゴムが切れた後の滑空が CL になる水平尾翼取付角 [°](二分法)。
     重心を動かしたら尾翼の調整ねじで合わせ直す、という実際の手順に相当。取付角を + にすると CL は下がる"""
     def cl_at(inc):
         o = dict(over)
         o['ht_incidence_deg'] = inc
-        tr = trim_glide(Airplane(**o))
-        return float(tr['CL']) if tr['res'] < 1e-6 else float('nan')
+        a = Airplane(**o)
+        for vg in (7.2, 5.5, 10.0, 14.0, 20.0):      # 高速側(頭下げ)は初期値が遠いと収束しないので解き直す
+            tr = trim_glide(a, V_guess=vg)
+            if tr['res'] < 1e-6:
+                return float(tr['CL'])
+        return float('nan')
+    nose_up_ok = False        # CL が目標より大きい(頭上げ側の)釣り合いが解けたか
     for _ in range(22):
         mid = 0.5 * (lo + hi)
         c = cl_at(mid)
-        if c != c:            # 釣り合いが解けない(失速域など)→ 頭下げ側へ
-            lo = mid
+        if c != c:
+            # 釣り合いが解けない: 頭上げ側の解をまだ見ていなければ失速域 → 頭下げ側へ。
+            # 見ていれば(それより頭下げの)高速・急降下域 → 頭上げ側へ
+            if nose_up_ok:
+                hi = mid
+            else:
+                lo = mid
         elif c > CL:
+            nose_up_ok = True
             lo = mid
         else:
             hi = mid
@@ -720,17 +743,21 @@ def modes(ac, tr):
     釣り合いは左右対称なので、縦横の連成(プロペラの反トルクなど)は小さい(全体行列の固有値と比べて確認)"""
     A, y0 = linearize(ac, tr)
     res = []
-    lam_lon = np.linalg.eigvals(A[np.ix_(LON, LON)])
+    # プロペラが止まっている(Ω が動かない)ときは Ω を外す
+    lon = [i for i in LON if not (ac.prop_lock and i == 8)]
+    keep = [i for i in range(A.shape[0]) if not (ac.prop_lock and i == 8)]
+    lam_lon = np.linalg.eigvals(A[np.ix_(lon, lon)])
     lam_lat = np.linalg.eigvals(A[np.ix_(LAT, LAT)])
-    vec_lon = np.linalg.eig(A[np.ix_(LON, LON)])[1]
+    vec_lon = np.linalg.eig(A[np.ix_(lon, lon)])[1]
     # 縦: 複素根は |λ| の大きい方が短周期、小さい方がフゴイド。実根はプロペラ回転・吹き下ろし遅れ・縦の重根
     cplx = sorted([l for l in lam_lon if l.imag > 1e-6], key=abs)
     for k, l in enumerate(cplx):
         res.append(('フゴイド' if k == 0 and len(cplx) > 1 else '短周期', l))
     for i, l in enumerate(lam_lon):
         if abs(l.imag) <= 1e-6:
-            v = np.abs(vec_lon[:, i]) * np.array([1 / tr['V'], 1 / tr['V'], 0.1, 1, 1 / max(y0[8], 1), 10])
-            nm = {4: 'プロペラ回転', 5: '吹き下ろしの遅れ'}.get(int(np.argmax(v)), '縦(実根)')
+            sc = {0: 1 / tr['V'], 2: 1 / tr['V'], 4: 0.1, 7: 1, 8: 1 / max(y0[8], 1), 9: 10}
+            v = np.abs(vec_lon[:, i]) * np.array([sc[j] for j in lon])
+            nm = {8: 'プロペラ回転', 9: '吹き下ろしの遅れ'}.get(lon[int(np.argmax(v))], '縦(実根)')
             res.append((nm, l))
     cl = [l for l in lam_lat if l.imag > 1e-6]
     rl = sorted([l for l in lam_lat if abs(l.imag) <= 1e-6], key=lambda l: l.real)
@@ -740,7 +767,7 @@ def modes(ac, tr):
         res.append(('ロール', rl[0]))
         for l in rl[1:]:
             res.append(('スパイラル', l))
-    full = np.linalg.eigvals(A)
+    full = np.linalg.eigvals(A[np.ix_(keep, keep)])
     return res, A, full
 
 

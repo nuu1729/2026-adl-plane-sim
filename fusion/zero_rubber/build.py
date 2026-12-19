@@ -38,7 +38,7 @@ STL = os.path.join(HERE, 'stl')
 # ---------------------------------------------------------------------
 EXPLODE = {
     'spinner': (-70, 0, 0), 'propeller': (-50, 0, 0), 'nose_plug': (-28, 0, 0),
-    'prop_shaft': (-50, 0, 0), 'freewheel_spring': (-60, 0, 0), 'washer': (-38, 0, 0), 'bearing': (-28, 0, 0),
+    'prop_pin': (-60, 0, 0),
     'fuselage_front': (0, 0, 0), 'fuselage_rear': (40, 0, 0),
     'hatch': (40, 0, -30), 'motor_peg': (40, 0, -45),
     'wing_center': (0, 0, -40), 'wing_screw_1': (0, 0, -60), 'wing_screw_2': (0, 0, -60),
@@ -95,9 +95,9 @@ def part_specs():
         'fuselage_rear': ('後部胴体。ゴム室後半・モーターペグ穴・ハッチ開口・尾翼ピボット耳・調整ねじ座ボス',
                           f'長さ {P.FUS_LEN - P.FUS_SPLIT_X:.0f} + 差込スリーブ {P.SLEEVE_LEN:.0f}',
                           f'外皮 {P.FUS_T_REAR}、スリーブ {P.SLEEVE_T}、ペグ穴 φ{P.MOTOR_PEG_D + 2 * P.ROD_FIT:.2f}(パッド φ{P.MOTOR_PEG_PAD_D})'),
-        'nose_plug': ('カウル前面 + 軸受ボス(ダウン {0}°・ライト {1}°)+ おもり室。ゴムの出し入れ口のふた'.format(P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG),
-                      f'φ{2 * 12.0:.0f} x 差込 {P.PLUG_SPIGOT_LEN:.0f}、軸受座 φ{P.BEARING["D"]} x {P.BEARING["B"]}',
-                      f'前面 {P.PLUG_FACE_T}、差込部 {P.PLUG_SPIGOT_T}、ボス φ{P.PLUG_BOSS_D}'),
+        'nose_plug': ('カウル前面 + プロペラを受けるボス(ダウン {0}°・ライト {1}°、中をゴムが通る)+ おもり室。ゴムの出し入れ口のふた'.format(P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG),
+                      f'φ{2 * 12.0:.0f} x 差込 {P.PLUG_SPIGOT_LEN:.0f}、ボス φ{D["PLUG_BOSS_D"]:g} x 前へ {P.PLUG_BOSS_FRONT:g}',
+                      f'前面 {P.PLUG_FACE_T}、差込部 {P.PLUG_SPIGOT_T}、ボス肉厚 {P.PLUG_BOSS_WALL}(ゴム穴 φ{P.RUBBER_BORE_D:g})'),
         'hatch': ('後部胴体下面のハッチ。内側フランジをモーターペグが貫通して留める',
                   f'{P.HATCH_X1 - P.HATCH_X0:.0f} x {2 * P.HATCH_HALF_W:.0f}', f'外皮 {P.FUS_T_REAR}、フランジ {P.HATCH_FLANGE_T}'),
         'wing_center': ('主翼中央部(接合部品)。左右主翼のロッド・ピン受け、M2 ねじ 2 本で胴体へ',
@@ -112,24 +112,24 @@ def part_specs():
                    f'翼板 {P.HT_T}、キール {P.HT_KEEL_W} x {P.HT_KEEL_H}、補強 {P.HT_STIFF_W} x {P.HT_STIFF_DEPTH}'),
         'v_tail': ('垂直尾翼(平板)。差込舌を水平尾翼キールのスロットへ', f'高さ {P.VT_HEIGHT:.0f}、付け根翼弦 {P.VT_ROOT_X1 - P.VT_ROOT_X0:.0f}',
                    f'板厚 {P.VT_T}、付け根補強 {P.VT_ROOT_W} x {P.VT_ROOT_H}'),
-        'propeller': (f'{P.PROP_BLADES} 枚プロペラ。ハブ側面のスリットで軸へ横から入れる。前面にフリーホイールの駆動突起',
+        'propeller': (f'{P.PROP_BLADES} 枚プロペラ。ハブ後ろの穴をノーズのボスにかぶせて回す。ゴムはハブ前部のピンに掛ける',
                       f'直径 {P.PROP_D:.0f}、ピッチ {P.PROP_PITCH:.0f}、最大翼弦 {P.PROP_CHORD_MAX:g}',
-                      f'羽根 {P.PROP_T_ROOT}→{P.PROP_T_TIP}、ハブ φ{P.PROP_HUB_D} x {P.PROP_HUB_L}'),
-        'spinner': ('スピナー。ハブ前部にはめてスリットをふさぎ、プロペラ抜けを防ぐ', f'φ{P.PROP_HUB_D} x {P.PROP_SPINNER_L}',
+                      f'羽根 {P.PROP_T_ROOT}→{P.PROP_T_TIP}、ハブ φ{P.PROP_HUB_D:g} x {P.PROP_HUB_L:g}'
+                      f'(穴 φ{D["PLUG_BOSS_D"] + 2 * P.PROP_JOURNAL_CLR:g} x 深さ {P.PROP_SOCKET_DEPTH:g}、'
+                      f'ピン穴 φ{P.PROP_PIN_D + 2 * P.ROD_FIT:.2f})'),
+        'spinner': ('スピナー。ハブ前部にはめてゴム掛けピンの両端をふさぐ', f'φ{P.PROP_HUB_D:g} x {P.PROP_SPINNER_L:g}',
                     f'殻 {P.PROP_SPINNER_T}'),
     }
 
 
 def bom():
     D = P.derived()
-    B = P.BEARING
+    import aero
     return [
-        ('動力ゴム', f'FAI/Tan 系 1/8"(3.2 mm) x 約 1 mm', f'輪にして長さ {P.RUBBER_LOOP_LEN:.0f} mm(帯 {2 * P.RUBBER_LOOP_LEN + 30:.0f} mm を結ぶ)', '1 本 + 予備'),
-        ('ゴム用潤滑剤', 'シリコーンオイル or ラバールブ', '巻く前に薄く塗る', '少量'),
-        ('プロペラ軸', 'ピアノ線 φ1.0', '長さ 60 mm から曲げ加工(前: Z 曲げ、後: S フック)', '1 + 予備'),
-        ('軸受', f'{B["name"]}(内径 {B["d"]} x 外径 {B["D"]} x 幅 {B["B"]})', 'ノーズプラグの座に圧入', '1'),
-        ('ワッシャ', 'M1 用 平ワッシャ(外径 2.5 前後)', '軸受とハブの間', '2'),
-        ('フリーホイール用ばね', f'圧縮ばね 外径 ~{P.FW_SPRING["od"]} mm、自由長 {P.FW_SPRING["free_len"]} mm', 'ボールペンのばねを切って使用可', '1'),
+        ('動力ゴム', f'事務用の輪ゴム 幅 {P.RUBBER_WIDTH:g} mm x 厚み 約 {P.RUBBER_THICK:g} mm',
+         f'ひばり結びでつないで 1 本の輪にし、長さ {P.RUBBER_LOOP_LEN:.0f} mm(2 本どり)', '1 本 + 予備'),
+        ('ゴム掛けピン', f'CFRP 丸棒 φ{P.PROP_PIN_D:g}(竹ひごでも可)', f'長さ {aero.prop_pin_len():.1f} mm', '1 + 予備'),
+        ('ハブの潤滑', 'シリコングリス(なければシリコーンオイル)', 'ボスの外周と先端に薄く塗る', '少量'),
         ('主桁', f'CFRP 丸棒 φ{P.SPAR_ROD_D}', f'長さ {P.SPAR_ROD_LEN:.0f} mm', '2'),
         ('位置決めピン', f'CFRP 丸棒 φ{P.PIN_D}', f'長さ {P.PIN_LEN:.0f} mm', '2'),
         ('モーターペグ', f'CFRP 丸棒 φ{P.MOTOR_PEG_D}(竹ひご・アルミ管でも可)', f'長さ {P.MOTOR_PEG_LEN:.0f} mm', '1 + 予備'),
@@ -212,7 +212,7 @@ def motor_clearance(parts, hw):
     env = PT.motor_envelope()
     rows = []
     for k, v in list(parts.items()) + list(hw.items()):
-        if k in ('prop_shaft', 'motor_peg'):
+        if k == 'motor_peg':
             continue
         iv = (env ^ v).volume()
         if iv > 0.01:
@@ -222,7 +222,7 @@ def motor_clearance(parts, hw):
 
 def min_gaps(parts, hw):
     """動く部品・はめあいの最小すきま(manifold の min_gap、探索範囲 3 mm)"""
-    pairs = [('propeller', 'nose_plug'), ('propeller', 'fuselage_front'), ('spinner', 'propeller'),
+    pairs = [('propeller', 'nose_plug'), ('propeller', 'fuselage_front'), ('spinner', 'propeller'), ('spinner', 'prop_pin'),
              ('h_tail', 'fuselage_rear'), ('h_tail', 'v_tail'), ('wing_center', 'fuselage_front'),
              ('wing_right', 'wing_center'), ('wing_right', 'fuselage_front'), ('hatch', 'fuselage_rear'),
              ('nose_plug', 'fuselage_front'), ('fuselage_rear', 'fuselage_front')]
@@ -365,7 +365,7 @@ def main():
         L.append('干渉なし(全 {} 部品・市販品の全組み合わせ)'.format(len(parts) + len(hw)))
     L.append('')
     mc = motor_clearance(parts, hw)
-    L.append(f'## 2. ゴム通路(S フック x={P.SHAFT_HOOK_X:.0f} → ペグ x={P.MOTOR_PEG_X:.0f}、半径 {P.MOTOR_ENVELOPE_R} mm の円柱。'
+    L.append(f'## 2. ゴム通路(ノーズのボス後端 x={P.PLUG_BOSS_BACK:.0f} → ペグ x={P.MOTOR_PEG_X:.0f}、半径 {P.MOTOR_ENVELOPE_R} mm の円柱。'
              f'ペグの手前 {P.MOTOR_ENVELOPE_TAPER:.0f} mm はゴムの輪だけなので半径 {P.MOTOR_ENVELOPE_R_END} mm まで絞る)\n')
     L.append('ゴム通路に入り込む部品: ' + (', '.join(f'{k} ({v:.2f} mm³)' for k, v in mc) if mc else 'なし'))
     L.append('')

@@ -4,7 +4,7 @@
 
     build_all() -> (parts, hardware)
         parts    : {名前: Manifold}  光造形で作る部品
-        hardware : {名前: Manifold}  市販品・異素材(カーボン棒、ピアノ線、軸受、ねじ、ばね)。表示と干渉確認用
+        hardware : {名前: Manifold}  市販品・異素材(カーボン棒、ねじ、シリコンチューブ)。表示と干渉確認用
 
 座標系は params.py の説明どおり(X 後ろ、Y 右、Z 上、推力線 Z=0)。
 """
@@ -275,7 +275,7 @@ def nose_plug():
     face = cyl_between((-T, 0, 0), (0, 0, 0), a0, 64)
     # 空気取入口風の肉抜き(外周リングとボスの間、スポークを残す)
     hole = cyl_between((-T - 1, 0, 0), (1, 0, 0), a0 - P.PLUG_RING_W, 64) \
-        - cyl_between((-T - 2, 0, 0), (2, 0, 0), P.PLUG_BOSS_D / 2 + 0.8, 32)
+        - cyl_between((-T - 2, 0, 0), (2, 0, 0), D['PLUG_BOSS_D'] / 2 + 0.8, 32)
     for k in range(P.PLUG_SPOKES):
         ang = math.pi / 4 + 2 * math.pi * k / P.PLUG_SPOKES
         R = geom.affine(geom.rot_matrix('x', math.degrees(ang)))
@@ -298,13 +298,15 @@ def nose_plug():
     cup = box(0.0, dpt, -w / 2, w / 2, zb_in - 2, zb_in + h) \
         - box(0.6, dpt - 0.6, -w / 2 + 0.6, w / 2 - 0.6, zb_in - 1.4, zb_in + h + 1)
     plug += cup ^ s_out
-    # 軸受ボス(推力線に沿う)
-    p_front = axis_pt(D['BOSS_FRONT_S'])
-    p_back = axis_pt(-P.PLUG_BOSS_BACK)
-    plug += cyl_between(p_back, p_front, P.PLUG_BOSS_D / 2, 40)
-    B = P.BEARING
-    plug -= cyl_between(axis_pt(D['BOSS_FRONT_S'] - B['B']), axis_pt(D['BOSS_FRONT_S'] + 1), B['D'] / 2 + 0.03, 32)
-    plug -= cyl_between(axis_pt(-P.PLUG_BOSS_BACK - 1), axis_pt(D['BOSS_FRONT_S']), 0.65, 16)
+    # ボス(推力線に沿う突起)。プロペラのハブがかぶさって回る軸受で、中をゴムが通る
+    s_tip, ch = D['BOSS_FRONT_S'], P.PLUG_BOSS_TIP_CH
+    rb, rr = D['PLUG_BOSS_D'] / 2, P.RUBBER_BORE_D / 2
+    plug += cyl_between(axis_pt(-P.PLUG_BOSS_BACK), axis_pt(s_tip - ch), rb, 64)
+    plug += cyl_between(axis_pt(s_tip - ch - 0.01), axis_pt(s_tip), rb, 64, r1=rb - ch)    # 先端外周の面取り
+    plug -= cyl_between(axis_pt(-P.PLUG_BOSS_BACK - 1), axis_pt(s_tip + 1), rr, 64)
+    # ゴム穴の後ろの入口を面取り(ゴムがこすれても切れにくく)
+    c = P.PLUG_BORE_CH
+    plug -= cyl_between(axis_pt(-P.PLUG_BOSS_BACK - 0.01), axis_pt(-P.PLUG_BOSS_BACK + c), rr + c, 64, r1=rr)
     return plug
 
 
@@ -667,28 +669,30 @@ def propeller():
         rings.append(pts)
     blade = loft(rings)
     blade = blade ^ box(-50, P.PROP_HUB_L / 2, -100, 100, -100, 100)    # ハブ後面より後ろへ出さない
-    # 羽根の向き(y-z 面で +y から測った角): 羽根の間のすき間が -Y(駆動突起)に来るように並べる。
-    # 2 枚: 90°・270°(すき間 0°・180°)、3 枚: 120°・240°・0°(すき間 60°・180°・300°)
+    # 羽根の向き(y-z 面で +y から測った角)。2 枚: 90°・270°、3 枚: 120°・240°・0°
     B = P.PROP_BLADES
     off = 180.0 - 180.0 / B - 90.0
     blades = None
     for k in range(B):
         bk = blade.transform(geom.affine(geom.rot_matrix('x', off + 360.0 * k / B)))
         blades = bk if blades is None else blades + bk
-    slot_ang = (180.0 + 360.0 / B * (B // 2)) % 360.0       # 着脱用スリットも羽根の間へ
+    # ハブ: 後ろからボスにかぶさる穴 → 穴の底(ボスの先端に当たる。中央にゴムの穴)→ ゴム室 → 前部(スピナーがはまる)。
+    # ゴムの輪は前部を横切るピンに掛ける。ピンの両端はスピナーのスカートでふさがれて抜けない
     HL, HR = P.PROP_HUB_L, P.PROP_HUB_D / 2
     r_sp = HR - P.PROP_SPINNER_T - P.FIT
-    hub = cyl_between((HL / 2, 0, 0), (-HL / 2, 0, 0), HR, 40)
-    hub += cyl_between((-HL / 2 + 0.01, 0, 0), (-HL / 2 - P.PROP_HUB_SPIGOT, 0, 0), r_sp, 40)
-    # フリーホイールのドライブ突起(ハブ前面、-Y 側)
     xf = -HL / 2 - P.PROP_HUB_SPIGOT
-    r_in = P.FW_SPRING['od'] / 2 + 0.3
-    lug = box(xf - P.FW_LUG_H, xf + 0.01, -P.FW_ARM_R - 0.8, -r_in, -P.FW_LUG_W / 2, P.FW_LUG_W / 2)
-    pr = blades + hub + lug
-    # 軸穴と着脱用スリット(羽根・突起と重ならない向き。2 枚なら +Y、3 枚なら 300°)
-    pr -= cyl_between((HL, 0, 0), (xf - 3, 0, 0), (P.SHAFT_D + 0.2) / 2, 16)
-    pr -= box(xf - 3, HL, 0, HR + 2, -P.PROP_SLOT_W / 2, P.PROP_SLOT_W / 2).transform(
-        geom.affine(geom.rot_matrix('x', slot_ang)))
+    hub = cyl_between((HL / 2, 0, 0), (-HL / 2, 0, 0), HR, 64)
+    hub += cyl_between((-HL / 2 + 0.01, 0, 0), (xf, 0, 0), r_sp, 64)
+    pr = blades + hub
+    r_so = D['PLUG_BOSS_D'] / 2 + P.PROP_JOURNAL_CLR
+    x_bot = HL / 2 - P.PROP_SOCKET_DEPTH
+    pr -= cyl_between((HL / 2 + 1, 0, 0), (x_bot, 0, 0), r_so, 64)
+    pr -= cyl_between((HL / 2 + 0.01, 0, 0), (HL / 2 - 0.4, 0, 0), r_so + 0.4, 64, r1=r_so)    # 入口の面取り
+    rr = P.RUBBER_BORE_D / 2
+    pr -= cyl_between((x_bot + 1, 0, 0), (xf - 1, 0, 0), rr, 64)
+    pr -= cyl_between((x_bot - P.PROP_HUB_FLOOR, 0, 0), (xf - 1, 0, 0), rr + 0.3, 64)
+    x_pin = -D['PIN_S'] + D['PROP_S']
+    pr -= cyl_between((x_pin, -HR - 1, 0), (x_pin, HR + 1, 0), P.PROP_PIN_D / 2 + P.ROD_FIT, 24)
     return pr.transform(prop_frame())
 
 
@@ -701,8 +705,9 @@ def spinner():
     dome_in = m3d.Manifold.sphere(1.0, 64).scale([Ld - T, HR - T, HR - T]).translate([xf, 0, 0])
     front = box(xf - Ld - 1, xf, -HR - 1, HR + 1, -HR - 1, HR + 1)
     sp = (dome - dome_in) ^ front
-    sp += cyl_between((xf, 0, 0), (-HL / 2 - 1.2, 0, 0), HR, 40) \
-        - cyl_between((xf - 0.1, 0, 0), (-HL / 2 + 0.1, 0, 0), HR - T, 40)
+    # スカートはハブ本体の手前 0.3 mm まで(ゴム掛けピンの両端をふさぐ)
+    sp += cyl_between((xf, 0, 0), (-HL / 2 - 0.3, 0, 0), HR, 64) \
+        - cyl_between((xf - 0.1, 0, 0), (-HL / 2 + 0.1, 0, 0), HR - T, 64)
     return sp.transform(prop_frame())
 
 
@@ -712,30 +717,10 @@ def spinner():
 def hardware():
     z0 = _z0()
     hw = {}
-    # プロペラ軸: Z 曲げ(腕 + 爪)〜 S フック
-    HL = P.PROP_HUB_L
-    xf = -HL / 2 - P.PROP_HUB_SPIGOT          # ハブ前面(プロペラ基準座標)
-    arm_x = xf - 1.0 - P.SHAFT_D / 2          # 駆動中: ばねが圧縮されて腕はハブ前面から 1.0 mm
-    rs = P.SHAFT_D / 2
-    loc = []
-    loc.append(cyl_between((arm_x, 0, 0), (HL / 2 + D['PROP_S'] + P.SHAFT_HOOK_X - 1, 0, 0), rs, 12))
-    dlt = (P.FW_LUG_W / 2 + rs + 0.2) / P.FW_ARM_R
-    tip = np.array([0.0, -P.FW_ARM_R * math.cos(dlt), -P.FW_ARM_R * math.sin(dlt)])
-    loc.append(cyl_between((arm_x, 0, 0), (arm_x, tip[1], tip[2]), rs, 12))
-    loc.append(cyl_between((arm_x, tip[1], tip[2]), (arm_x + P.FW_TIP_LEN + rs, tip[1], tip[2]), rs, 12))
-    shaft = m3d.Manifold.batch_boolean(loc, m3d.OpType.Add).transform(prop_frame())
-    # S フック(推力線の後端。リング状に近似)
-    hook_c = axis_pt(-P.SHAFT_HOOK_X - 1.5)
-    ring = (cyl_between((0, -0.5, 0), (0, 0.5, 0), 2.5, 24) - cyl_between((0, -1, 0), (0, 1, 0), 1.5, 24))
-    shaft += ring.transform(geom.affine(R_T, hook_c))
-    hw['prop_shaft'] = shaft
-    hw['freewheel_spring'] = (cyl_between((xf - 1.0, 0, 0), (xf, 0, 0), P.FW_SPRING['od'] / 2, 16)
-                              - cyl_between((xf - 2, 0, 0), (xf + 1, 0, 0), 0.6, 12)).transform(prop_frame())
-    B = P.BEARING
-    hw['bearing'] = cyl_between(axis_pt(D['BOSS_FRONT_S'] - B['B']), axis_pt(D['BOSS_FRONT_S']), B['D'] / 2, 24) \
-        - cyl_between(axis_pt(D['BOSS_FRONT_S'] - B['B'] - 1), axis_pt(D['BOSS_FRONT_S'] + 1), B['d'] / 2 + 0.05, 12)
-    hw['washer'] = cyl_between(axis_pt(D['BOSS_FRONT_S'] + 0.01), axis_pt(D['HUB_REAR_S'] - 0.01), 1.25, 20) \
-        - cyl_between(axis_pt(D['BOSS_FRONT_S'] - 1), axis_pt(D['HUB_REAR_S'] + 1), 0.6, 12)
+    # ゴム掛けピン(プロペラのハブ前部を横切る)
+    pin_l = aero.prop_pin_len()
+    xp = -D['PIN_S'] + D['PROP_S']
+    hw['prop_pin'] = cyl_between((xp, -pin_l / 2, 0), (xp, pin_l / 2, 0), P.PROP_PIN_D / 2, 16).transform(prop_frame())
     # 主桁ロッド・位置決めピン(左右)
     s_rod_end = S0 + (P.SPAR_ROD_LEN - P.SPAR_SOCKET_LEN)
     xp, zp = twist2d(np.array([pin_point(S0)]), S0)[0]
@@ -775,8 +760,9 @@ def hardware():
 
 def motor_envelope():
     """巻いたゴムが占める領域(S フック → ペグ)。干渉確認専用。
-    ペグの手前 MOTOR_ENVELOPE_TAPER はペグに掛けた輪だけなので MOTOR_ENVELOPE_R_END まで細くする"""
-    a = axis_pt(-P.SHAFT_HOOK_X - 4.0)
+    ペグの手前 MOTOR_ENVELOPE_TAPER はペグに掛けた輪だけなので MOTOR_ENVELOPE_R_END まで細くする。
+    前はノーズプラグのボスの後端から(ボスの中はゴム穴の中を通る)"""
+    a = axis_pt(-P.PLUG_BOSS_BACK - 0.8)
     b = np.array([P.MOTOR_PEG_X, 0.0, P.MOTOR_PEG_Z])
     u = (b - a) / np.linalg.norm(b - a)
     m = b - u * P.MOTOR_ENVELOPE_TAPER

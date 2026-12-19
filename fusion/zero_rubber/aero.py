@@ -34,6 +34,7 @@ import geom                 # noqa: E402
 RHO = 1.20      # kg/m^3
 E_FACTOR = 0.90 # 揚力線理論のスパン効率に掛ける補正(胴体干渉・低 Re での翼端の流れ。保守側)
 NU = 1.5e-5     # m^2/s
+CD_STOPPED_PROP = 0.55   # 止まったプロペラの羽根の抗力係数(羽根の面積基準、ピッチ角 ~35° の平板)
 G = 9.81
 D = P.derived()
 
@@ -171,10 +172,17 @@ class Prop:
         cd = cd + np.where(stalled, 0.6 * np.sin(np.abs(alpha - (cl_max / self.a0 + self.aL0))) ** 2 + 0.05, 0.0)
         return cl, cd
 
+    def blade_area(self):
+        return float(np.sum(self.c * self.dr) * self.B)      # m^2
+
+    def stopped_drag(self, V):
+        """止まった羽根(ピッチ角 ~35°)の抗力 [N]。CD 0.55(羽根の面積基準)"""
+        return 0.5 * RHO * V * V * CD_STOPPED_PROP * self.blade_area()
+
     def _perf_bem(self, V, n, iters=40):
         """翼素運動量理論(要素ごとに誘導速度 vi・回転誘導 a' を反復)。V=0 の静止推力も同じ式で扱う"""
         if n <= 0:
-            return 0.0, 0.0
+            return -self.stopped_drag(V), 0.0
         Om = 2 * math.pi * n
         r, c, beta, dr = self.r, self.c, self.beta, self.dr
         vi = np.full_like(r, 0.5)
@@ -236,23 +244,6 @@ class Prop:
         Qrow = np.maximum.accumulate(Qrow)
         return float(np.interp(Qm, Qrow, ng))
 
-    def windmill(self, V, q_fric=0.05e-3):
-        """フリーホイールで空転しているときの (回転数, 推力 [N, 負 = 抗力])。
-        空転トルク(風車として出すトルク)が軸受・ワッシャの摩擦 q_fric と釣り合う回転数を探す"""
-        ns = np.arange(0.25, 150.0, 0.25)
-        prev = None
-        for n in ns:
-            T, Q = self._perf_bem(V, n)
-            if Q >= -q_fric:
-                if prev is None:
-                    return n, T
-                # 直前の点との線形補間
-                n0, T0, Q0 = prev
-                u = (-q_fric - Q0) / (Q - Q0)
-                return n0 + u * (n - n0), T0 + u * (T - T0)
-            prev = (n, T, Q)
-        return ns[-1], T
-
     def mass_g(self):
         """羽根体積の概算(翼弦 x 厚み)+ ハブ"""
         t = P.PROP_T_ROOT + (P.PROP_T_TIP - P.PROP_T_ROOT) * (self.rr - 0.15) / 0.85
@@ -292,14 +283,33 @@ class Rubber:
     def torque(self, N_left):
         return self.Q_max * f_torque(max(N_left, 0) / self.N_max)
 
+    def tension(self, Q):
+        """トルク Q [N·m] のときのゴムの張力 [N](経験的に Q / (0.35 x 束の半径) / 4)"""
+        r_b = math.sqrt(self.A / math.pi) / 1000
+        return Q / (0.35 * r_b) / 4
+
+    def hub_friction(self):
+        """ハブの当たり面の摩擦で失うトルクの割合(張力がトルクに比例するので一定)"""
+        return P.HUB_MU * hub_contact_r() / 1000 * self.tension(1.0)
+
     def describe(self):
         return (f'{self.n} 本どり {self.w:.2f} x {self.t:.2f} mm、長さ {self.L:.0f} mm、'
                 f'質量 {self.mass:.2f} g')
 
 
+def hub_contact_r():
+    """ハブの穴の底とボス先端の当たり面の平均半径 mm(ゴム穴の縁から面取りの始まりまで)"""
+    return (P.RUBBER_BORE_D / 2 + D['PLUG_BOSS_D'] / 2 - P.PLUG_BOSS_TIP_CH) / 2
+
+
 # =====================================================================
 #  重量・重心
 # =====================================================================
+def prop_pin_len():
+    """ゴム掛けピンの長さ(スピナーのスカートの内側に収まる)"""
+    return 2 * (P.PROP_HUB_D / 2 - P.PROP_SPINNER_T - P.FIT) - 0.3
+
+
 def hardware(rub):
     """市販部品・異素材(名前: 質量 g, x, z)"""
     hw = {}
@@ -311,16 +321,10 @@ def hardware(rub):
     hw['wing_pins (CFRP φ1.0 x2)'] = (2 * rod_m(P.PIN_D, P.PIN_LEN), P.WING_LE_X + P.PIN_FRAC * P.WING_ROOT_CHORD, -17.0)
     hw['motor_peg (CFRP φ1.5)'] = (rod_m(P.MOTOR_PEG_D, P.MOTOR_PEG_LEN), P.MOTOR_PEG_X, P.MOTOR_PEG_Z)
     hw['ht_pivot_pin (CFRP φ1.0)'] = (rod_m(P.HT_PIVOT_D, 12), D['HT_PIVOT_X'], 11.0)
-    PROP_X = -P.derived()['PROP_S']                # プロペラ回転面の x(推力線上の距離 ≒ x)
-    shaft_len = P.SHAFT_HOOK_X - PROP_X + 14     # 直線部 + フック・L 曲げ
-    hw['prop_shaft (ピアノ線 φ1.0)'] = (math.pi * P.SHAFT_D ** 2 / 4 * shaft_len * P.STEEL_DENSITY / 1000,
-                                       (PROP_X + P.SHAFT_HOOK_X) / 2, 0.0)
-    hw[f'bearing ({P.BEARING["name"]})'] = (P.BEARING['mass'], -1.0, 0.0)
-    hw['washers (M1 x2)'] = (0.03, -3.0, 0.0)
-    hw['freewheel_spring'] = (0.02, PROP_X - 6.0, 0.0)
+    hw[f'prop_pin (CFRP φ{P.PROP_PIN_D:g})'] = (rod_m(P.PROP_PIN_D, prop_pin_len()), D['RUBBER_FRONT_X'], 0.0)
     hw['wing_screws (M2x10 ナイロン x2)'] = (0.09, sum(D['SCREW_X']) / 2, -16.0)
     hw['ht_screw (M2x20 ナイロン) + シリコンチューブ'] = (0.10, P.HT_SCREW_X, 4.0)
-    hw['rubber_motor'] = (rub.mass, (P.SHAFT_HOOK_X + P.MOTOR_PEG_X) / 2, P.MOTOR_PEG_Z / 2)
+    hw['rubber_motor'] = (rub.mass, (D['RUBBER_FRONT_X'] + P.MOTOR_PEG_X) / 2, P.MOTOR_PEG_Z / 2)
     hw['glue・塗装なし(接着剤)'] = (0.15, 90.0, -8.0)
     return hw
 
@@ -426,10 +430,6 @@ def analyze(rub=None, prop=None, verbose=True, ballast_override=None, prop_mass_
     if os.path.exists(mp_path):
         with open(mp_path, encoding='utf-8') as f:
             wet_fus = json.load(f).get('fuselage_wetted_mm2', wet_fus)
-    prop_blade_area = float(np.sum(prop.c * prop.dr) * prop.B)   # m^2
-    # 空転プロペラは進行率 J がほぼ一定なので D/q も一定。7 m/s で 1 回だけ求める
-    n_wm7, T_wm7 = prop.windmill(7.0)
-    prop_fw_Dq = max(-T_wm7, 0.0) / (0.5 * RHO * 49.0)            # m^2
 
     def polar(CL, prop_state='stopped'):
         V = math.sqrt(2 * W / (RHO * Sm * CL))
@@ -445,9 +445,7 @@ def analyze(rub=None, prop=None, verbose=True, ballast_override=None, prop_mass_
         cdv = cd_flat_plate(0, V * 30 / 1000 / NU) * Sv / S
         cdf = fuselage_cd_area(V, wet_fus, Lf, 28.0) / Sm
         if prop_state == 'stopped':
-            cdp = 0.55 * prop_blade_area / Sm       # 停止した羽根(ピッチ角 ~35°)の抗力
-        elif prop_state == 'freewheel':
-            cdp = prop_fw_Dq / Sm
+            cdp = CD_STOPPED_PROP * prop.blade_area() / Sm     # 停止した羽根の抗力
         else:
             cdp = 0.0
         cd_misc = 0.004                           # フック・キャノピー段差・すきま・干渉
@@ -457,20 +455,18 @@ def analyze(rub=None, prop=None, verbose=True, ballast_override=None, prop_mass_
                     parts=dict(profile=cdp_w, induced=cdi_w, h_tail=cdt, v_tail=cdv,
                                fuselage=cdf, prop=cdp, misc=cd_misc))
     cls = np.linspace(0.30, 1.00, 36)
-    pol = [polar(c, 'freewheel') for c in cls]
+    # フリーホイールがないので、ゴムがほどけた後はプロペラが止まったまま滑空する
+    pol = [polar(c, 'stopped') for c in cls]
     best = max(pol, key=lambda p: p['LD'])
     minsink = min(pol, key=lambda p: p['sink'])
     CL_trim = P.GLIDE_CL                          # 設計トリム CL
-    trim = polar(CL_trim, 'freewheel')
-    trim_stopped = polar(CL_trim, 'stopped')
-    n_wm = n_wm7 * trim['V'] / 7.0
+    trim = polar(CL_trim, 'stopped')
     # 尾翼取付角: 機体迎角 α_b で 主翼 CL = CLa (α_b + i_w - aL0w)
     i_w = math.radians(P.WING_INCIDENCE_DEG)
     a_b = CL_trim / CLa - i_w + aL0w
     eps = 2 * CL_trim / (math.pi * AR) * 0.85
     i_t = trim['CLt'] / CLat - a_b + eps
-    R.update(polar=pol, best=best, minsink=minsink, trim=trim, CL_trim=CL_trim, trim_stopped=trim_stopped,
-             n_windmill=n_wm,
+    R.update(polar=pol, best=best, minsink=minsink, trim=trim, CL_trim=CL_trim,
              alpha_body=a_b, i_t=i_t, W=W, wet_fus=wet_fus)
 
     # ---- ゴム動力・プロペラ ----
@@ -491,8 +487,9 @@ def powered_flight(rub, prop, m_g, S_mm2, polar, CL, h0=1.5, dt=0.05):
     E_shaft = E_thrust = 0.0
     hist = []
     pol0 = polar(CL, 'free')
+    k_fric = rub.hub_friction()
     while N > 0.5 and t < 120:
-        Qm = rub.torque(N)
+        Qm = rub.torque(N) * (1 - k_fric)          # ハブの当たり面の摩擦を引いたトルク
 
         def resid(gam):
             V = math.sqrt(2 * W * math.cos(gam) / (RHO * Sm * CL))
@@ -522,7 +519,7 @@ def powered_flight(rub, prop, m_g, S_mm2, polar, CL, h0=1.5, dt=0.05):
         x += V * math.cos(gam) * dt
         t += dt
     hist = np.array(hist)
-    return dict(hist=hist, t_run=t, h_end=h + h0, x_end=x, E_shaft=E_shaft, E_thrust=E_thrust,
+    return dict(hist=hist, t_run=t, h_end=h + h0, x_end=x, E_shaft=E_shaft, E_thrust=E_thrust, k_fric=k_fric,
                 eta=E_thrust / max(E_shaft, 1e-9), h0=h0,
                 gam_max=float(hist[:, 5].max()), T_max=float(hist[:, 6].max()),
                 n_max=float(hist[:, 3].max()))
@@ -545,14 +542,16 @@ def structure(R, rub):
     # 差込部の面圧(ロッドが差込長さの 2/3 の偶力で支える)
     F = M_root / (P.SPAR_SOCKET_LEN / 1000 * 2 / 3)
     s['socket_bearing_MPa'] = F / (P.SPAR_ROD_D * 3.0) # 投影面積: 径 x 有効長 3 mm
-    # プロペラ軸のねじり
-    Qmax = rub.Q_max
-    s['shaft_torque_Nmm'] = Qmax * 1000
-    s['shaft_tau_MPa'] = 16 * Qmax / (math.pi * (P.SHAFT_D / 1000) ** 3) / 1e6
     # ゴムの張力(巻き上げ時。経験的に 最大トルク / (0.35 x モーター束の半径) 程度)
-    r_b = math.sqrt(rub.A / math.pi) / 1000
-    T_motor = Qmax / (0.35 * r_b) / 4
+    Qmax = rub.Q_max
+    T_motor = rub.tension(Qmax)
     s['motor_tension_N'] = T_motor
+    # ゴム掛けピン(ハブの穴を横切る両端支持、中央に張力)とハブの当たり面の面圧
+    span = P.RUBBER_BORE_D + 0.6 + 1.0
+    s['pin_stress_MPa'] = (T_motor * span / 4 / 1000) / (math.pi * (P.PROP_PIN_D / 1000) ** 3 / 32) / 1e6
+    r_i, r_o = P.RUBBER_BORE_D / 2, D['PLUG_BOSS_D'] / 2 - P.PLUG_BOSS_TIP_CH
+    s['hub_face_MPa'] = T_motor / (math.pi * (r_o ** 2 - r_i ** 2))
+    s['hub_fric'] = rub.hub_friction()
     peg_span = P.MOTOR_PEG_LEN - 3.0          # 両側の穴の間(胴体の外に出た分を除く)
     Mp = T_motor * peg_span / 4 / 1000
     s['peg_stress_MPa'] = Mp / (math.pi * (P.MOTOR_PEG_D / 1000) ** 3 / 32) / 1e6
@@ -627,13 +626,11 @@ def report(R):
     w(f'| 静安定余裕 | {R["sm"] * 100:.1f} %(目標 {P.STATIC_MARGIN * 100:.0f} %) | (x_np - x_cg)/MAC |')
     w('')
     t = R['trim']
-    w('## 4. 滑空性能(動力終了後、フリーホイールで空転)\n')
+    w('## 4. 滑空性能(動力終了後。フリーホイールがないのでプロペラは止まる)\n')
     w('| 項目 | 値 |\n|---|---|')
     w(f'| 設計トリム CL | {R["CL_trim"]:.2f} |')
     w(f'| 滑空速度 | **{t["V"]:.2f} m/s** |')
     w(f'| 滑空比 L/D | **{t["LD"]:.1f}**(沈下速度 {t["sink"]:.2f} m/s) |')
-    w(f'| 参考: プロペラ停止のとき | L/D {R["trim_stopped"]["LD"]:.1f}、沈下 {R["trim_stopped"]["sink"]:.2f} m/s |')
-    w(f'| 空転回転数 | {R["n_windmill"]:.0f} rev/s |')
     w(f'| 最良滑空比 | {R["best"]["LD"]:.1f}(CL {R["best"]["CL"]:.2f}、{R["best"]["V"]:.2f} m/s) |')
     w(f'| 最小沈下 | {R["minsink"]["sink"]:.2f} m/s(CL {R["minsink"]["CL"]:.2f}、{R["minsink"]["V"]:.2f} m/s) |')
     w(f'| 機体迎角(推力線) | {math.degrees(R["alpha_body"]):.2f}° |')
@@ -657,6 +654,8 @@ def report(R):
     w(f'- プロペラ: {prop.B} 枚、直径 {prop.D * 1000:.0f} mm、ピッチ {prop.pitch:.0f} mm(P/D {prop.pitch / prop.D / 1000:.2f})、'
       f'質量 {m_prop:.2f} g')
     Ts, Qs = R['static']
+    w(f'- ハブの当たり面の摩擦: μ {P.HUB_MU} x 平均半径 {hub_contact_r():.2f} mm x 張力 → '
+      f'**トルクの {rub.hub_friction() * 100:.0f} % を失う**(以下の動力計算に含む)')
     w(f'- 静止推力(運用巻数の初期トルク): **{Ts * 1000 / G:.1f} gf = {Ts:.3f} N**(機体重量の {Ts / R["W"] * 100:.0f} %)')
     w('')
     w('動力飛行(定常上昇の積分、トリム CL 一定、発射高さ 1.5 m から):\n')
@@ -682,18 +681,17 @@ def report(R):
     w(f'| └ 推力仕事 | {pw["E_thrust"]:.2f} |')
     w(f'| 　├ 位置エネルギー増加 | {Wn * (pw["h_end"] - pw["h0"]):.2f} |')
     w(f'| 　└ 抗力で失った分 | {pw["E_thrust"] - Wn * (pw["h_end"] - pw["h0"]):.2f} |')
-    w(f'| 蓄積 - 軸仕事(時間積分の誤差) | {rub.E_wind - E_used:+.2f} |')
+    w(f'| ハブの当たり面の摩擦(蓄積 - 軸仕事。時間積分の誤差を含む) | {rub.E_wind - E_used:.2f} |')
     w('')
     w('プロペラ羽根数の比較(ゴム・機体は同じ。質量差は羽根体積から概算):\n')
-    w('| 案 | 質量差 g | 静止推力 gf | 運転 s | 終了高さ m | 平均効率 | 滑空 L/D(空転) | 推定距離 m |')
+    w('| 案 | 質量差 g | 静止推力 gf | 運転 s | 終了高さ m | 平均効率 | 滑空 L/D(停止) | 推定距離 m |')
     w('|---|---|---|---|---|---|---|---|')
     for r in R['blade_cmp']:
         w(f'| {r[0]} | {r[1]:+.2f} | {r[2]:.1f} | {r[3]:.1f} | {r[4]:.1f} | {r[5] * 100:.0f} % | {r[6]:.1f} | {r[7]:.0f} |')
     w('')
-    w('零戦(A6M2 以降)に合わせて **3 枚を採用**。3 枚は羽根を細く(2 枚案の 0.75 倍)してピッチを上げると、'
-      '空転抗力は少し増える(滑空比 7.5 → 7.2)が、プロペラ効率が上がって動力上昇で取り返し、推定距離は 2 枚と同じ(差は計算の精度より小さい)。'
-      '2 枚案の羽根をそのまま 3 枚にすると重く、空転抗力も大きくなるので不利。\n')
-    w('ゴムのヒステリシス(戻りの損失)は e_max = 6000 J/kg を「取り出せるエネルギー」として扱うことで含めている。'
+    w('零戦(A6M2 以降)に合わせて **3 枚を採用**。羽根数による差は上の表のとおり。'
+      '止まったプロペラの抗力は羽根の面積に比例するので、滑空では羽根の総面積が小さいほど有利。\n')
+    w(f'ゴムのヒステリシス(戻りの損失)は e_max = {P.RUBBER_E_MAX:.0f} J/kg を「取り出せるエネルギー」として扱うことで含めている。'
       '動力終了時の速度は滑空速度と同じとして運動エネルギーの変化は無視した。\n')
     w('## 6. 射出(ゴム式パチンコ)\n')
     V0 = t['V']
@@ -715,8 +713,9 @@ def report(R):
     w(f'| 主翼付け根曲げ | {s["wing_root_moment_Nmm"]:.1f} N·mm | |')
     w(f'| 主桁 CFRP φ{P.SPAR_ROD_D} 曲げ応力 | {s["spar_stress_MPa"]:.0f} MPa | {s["spar_allow_MPa"]:.0f} MPa |')
     w(f'| 差込部の面圧 | {s["socket_bearing_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
-    w(f'| プロペラ軸ねじり(最大トルク {s["shaft_torque_Nmm"]:.1f} N·mm) | {s["shaft_tau_MPa"]:.0f} MPa | ピアノ線 800 MPa |')
-    w(f'| ゴム張力(推定) | {s["motor_tension_N"]:.1f} N | |')
+    w(f'| ゴム張力(推定、最大巻数) | {s["motor_tension_N"]:.1f} N | |')
+    w(f'| ゴム掛けピン CFRP φ{P.PROP_PIN_D:g} 曲げ | {s["pin_stress_MPa"]:.0f} MPa | 1200 MPa |')
+    w(f'| ハブの当たり面の面圧 | {s["hub_face_MPa"]:.2f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
     w(f'| モーターペグ CFRP φ{P.MOTOR_PEG_D} 曲げ | {s["peg_stress_MPa"]:.0f} MPa | 1200 MPa |')
     w(f'| ペグ穴の面圧 | {s["peg_bearing_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
     w(f'| 射出フック根元(15 N) | {s["hook_stress_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
@@ -731,8 +730,8 @@ def blade_compare(base):
     k2 = 14.0 / P.PROP_CHORD_MAX                 # 2 枚案の翼弦(最大 14 mm)
     cases = [(f'3 枚(採用、翼弦 {P.PROP_CHORD_MAX:g}、P{P.PROP_PITCH:.0f})', p0),
              (f'2 枚・翼弦 14・P{P.PROP_PITCH:.0f}(同じ羽根面積)', Prop(blades=2, chord_scale=k2)),
-             ('2 枚・翼弦 14・P165(前の案)', Prop(pitch=165.0, blades=2, chord_scale=k2)),
-             ('3 枚・翼弦 14・P165(2 枚案の羽根を 3 枚)', Prop(pitch=165.0, blades=3, chord_scale=k2))]
+             (f'2 枚・翼弦 14・P{P.PROP_PITCH + 15:.0f}', Prop(pitch=P.PROP_PITCH + 15, blades=2, chord_scale=k2)),
+             (f'3 枚・翼弦 14・P{P.PROP_PITCH + 15:.0f}(2 枚案の羽根を 3 枚)', Prop(pitch=P.PROP_PITCH + 15, blades=3, chord_scale=k2))]
     rows = []
     for name, pr in cases:
         dm = pr.mass_g() - p0.mass_g()
@@ -750,8 +749,8 @@ def sweep():
     m_other = base['mass'] - base['rubber'].mass - base['ballast']
     rows = []
     for strands in (2, 4):
-        for Lr in (200, 240, 280, 320):
-            for Dp in (80, 90, 100, 110):
+        for Lr in (220, 260, 300, 340):
+            for Dp in (80, 90, 100, 110, 120):
                 for pd in (1.0, 1.3, 1.6):
                     rub = Rubber(strands, Lr)
                     prop = Prop(Dp, Dp * pd)

@@ -106,8 +106,9 @@ def test_trim_matches_aero_py():
 
 
 def test_trimmed_glide_is_steady():
-    """釣り合いの状態から 3 s 飛ばしても速度・経路角が変わらない"""
-    a = ac()
+    """釣り合いの状態から 3 s 飛ばしても速度・経路角が変わらない(縦の釣り合いの確認なので左右対称の設定で。
+    ライトスラストがあると、止まったプロペラの抗力が推力線に沿って働き、ゆっくり旋回に入る)"""
+    a = S.Airplane(right_thrust_deg=0.0)
     tr = S.trim_glide(a)
     x = tr['x'].copy()
     for _ in range(1500):
