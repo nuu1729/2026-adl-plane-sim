@@ -29,7 +29,7 @@
 | 差す部品 | 受け側 | 差込長さ mm | 最大交差体積 mm³ | そのときの抜き量 mm | 判定 |
 |---|---|---|---|---|---|
 | nose_plug | fuselage_front | 8.0 | 0.000 | 8.00 | OK |
-| fuselage_rear | fuselage_front | 9.0 | 0.063 | 2.64 | OK |
+| fuselage_rear | fuselage_front | 9.0 | 0.063 | 1.84 | OK |
 
 ## 4. 造形範囲(想定 153.0 x 77.0 x 165.0 mm、Z はサポート 5.0 mm 込み)
 

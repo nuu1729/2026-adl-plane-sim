@@ -51,9 +51,34 @@ def fus_surface_z(x, y, top=False):
     return b * (1 - abs(y / a) ** n) ** (1 / n)
 
 
+def offset_ring(p, off):
+    """閉じた点列(反時計回り)を各辺の法線方向へ off だけずらす(off > 0 で外側)。
+    頂点は隣り合う 2 辺の法線の二等分方向へ動かし(マイター)、どの辺もちょうど off 離れるようにする。
+
+    半軸の長さを off だけ変えた超楕円は等距離の曲線にならず、細長い断面(尾端)では
+    肉厚が 0.45 → 0.38 mm まで薄くなってスライサーが外壁を落としていた"""
+    if off == 0.0:
+        return p
+    e = np.roll(p, -1, 0) - p
+    n = np.column_stack([e[:, 1], -e[:, 0]])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    n_prev = np.roll(n, 1, 0)
+    bis = n + n_prev
+    bis /= np.linalg.norm(bis, axis=1)[:, None]
+    cos_h = (bis * n).sum(1)
+    if off < 0:
+        # 内側へずらす量が曲率半径を超えると点列が裏返る
+        l = np.linalg.norm(e, axis=1)
+        turn = np.arccos(np.clip((n * n_prev).sum(1), -1, 1))
+        r_min = float(np.min(0.5 * (l + np.roll(l, 1)) / np.maximum(turn, 1e-9)))
+        assert -off < r_min, f'offset {off} exceeds curvature radius {r_min:.2f}'
+    return p + bis * (off / cos_h)[:, None]
+
+
 def fus_ring(x, off=0.0):
+    """胴体断面(外形から法線方向に off。off > 0 で外へ)の 3D 点列"""
     a, zt, zb, nt, nb = fus_dims(x)
-    p = superellipse(max(a + off, 0.3), max(zt + off, 0.3), min(zb - off, -0.3), nt, nb, NSEC)
+    p = offset_ring(superellipse(a, zt, zb, nt, nb, NSEC), off)
     return np.column_stack([np.full(NSEC, x), p[:, 0], p[:, 1]])
 
 
