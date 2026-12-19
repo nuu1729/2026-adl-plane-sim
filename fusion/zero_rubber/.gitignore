@@ -1,0 +1,3 @@
+# 確認用の組立・分解 STL(各 6 MB)。python build.py で再生成できる
+out/assembly.stl
+out/exploded.stl
