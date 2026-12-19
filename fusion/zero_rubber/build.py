@@ -196,6 +196,18 @@ def interference(parts, hw):
     return rows
 
 
+def insertion_path(parts):
+    """差し込む部品を抜く向きへ少しずつずらし、途中で受け側と干渉しないか(アンダーカットがないか)。
+    クリック突起(片側 ~0.04 mm³)の乗り上げは想定内なので、許容 0.2 mm³"""
+    rows = []
+    for a, b, axis, L in (('nose_plug', 'fuselage_front', -1.0, P.PLUG_SPIGOT_LEN),
+                          ('fuselage_rear', 'fuselage_front', 1.0, P.SLEEVE_LEN)):
+        worst = max(((parts[a].translate([axis * d, 0, 0]) ^ parts[b]).volume(), d)
+                    for d in np.linspace(0.25, L, 12))
+        rows.append((a, b, L, worst[0], worst[1]))
+    return rows
+
+
 def motor_clearance(parts, hw):
     env = PT.motor_envelope()
     rows = []
@@ -361,6 +373,11 @@ def main():
     L.append('| 部品 A | 部品 B | 最小すきま mm |\n|---|---|---|')
     for a_, b_, g in min_gaps(parts, hw):
         L.append(f'| {a_} | {b_} | {g:.3f} |')
+    L.append('')
+    L.append('## 3b. 差し込み経路(抜く向きへ 0.25 mm〜差込長さまでずらした途中の最大交差体積。許容 0.2 mm³ = クリック突起)\n')
+    L.append('| 差す部品 | 受け側 | 差込長さ mm | 最大交差体積 mm³ | そのときの抜き量 mm | 判定 |\n|---|---|---|---|---|---|')
+    for a_, b_, ln, v, d in insertion_path(parts):
+        L.append(f'| {a_} | {b_} | {ln:.1f} | {v:.3f} | {d:.2f} | {"OK" if v < 0.2 else "**入らない**"} |')
     L.append('')
     L.append(f'## 4. 造形範囲(想定 {P.PRINTER_XYZ[0]} x {P.PRINTER_XYZ[1]} x {P.PRINTER_XYZ[2]} mm、'
              f'Z はサポート {SUPPORT_LIFT} mm 込み)\n')

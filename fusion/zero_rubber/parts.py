@@ -98,9 +98,39 @@ def fus_outer(off=0.0):
     return _CACHE[key]
 
 
-def fus_inner_offset(x0, x1, off):
-    """前部胴体の内面から off(負)だけ内側の面で囲まれたソリッド(スリーブ・差込部用)"""
-    return fus_loft(xs_between(x0, x1, 1.0), lambda x: -P.FUS_T_FRONT + off)
+def straight_loft(x_ref, secs):
+    """x_ref での胴体断面(前部胴体の内面から off だけ内側)を x 方向へまっすぐ並べたソリッド。
+    secs = [(x, off), ...] を順につなぐ(off を変えれば面取り)。
+
+    胴体はテーパーしているので、差込部を胴体内面に沿わせると奥側の端が差込口より太くなり、
+    差し込めない(アンダーカット)。差込部と受け側の穴は差込口の断面のまままっすぐにする"""
+    rings = []
+    for x, off in secs:
+        r = fus_ring(x_ref, -P.FUS_T_FRONT + off)
+        r[:, 0] = x
+        rings.append(r)
+    return loft(rings)
+
+
+def socket_band(x_ref, length, ramp=1.5):
+    """前部胴体の差込口 x_ref から奥へ length の内面を、差込口と同じ断面のまっすぐな穴にする肉盛り。
+    その先 ramp で元の内面へ斜めに戻す(段・オーバーハングを作らない)。奥の方向は胴体が太くなる側"""
+    sgn = 1.0 if x_ref < P.FUS_LEN / 2 else -1.0     # 機首の差込口は後ろへ、分割面の差込口は前へ
+    x_end = x_ref + sgn * length
+    x_far = x_end + sgn * ramp
+    t = -P.FUS_T_FRONT
+    rings = []
+    for x in (x_ref - sgn * 0.5, x_end):
+        r = fus_ring(x_ref, t)
+        r[:, 0] = x
+        rings.append(r)
+    # 肉盛りの外側は外皮の厚みの中ほど(-0.25)に置き、元の内面と面を重ねない(薄い破片を作らない)。
+    # 斜めの戻りの終わりは穴を外皮の中(-0.15)まで広げ、肉盛りがそこで消えるようにする
+    rings += [fus_ring(x_far, -0.15), fus_ring(x_far + sgn * 1.0, -0.15)]
+    bore = loft(rings)
+    lo, hi = sorted((x_ref, x_far + sgn * 0.5))
+    body = fus_loft(xs_between(lo - 1, hi + 1, 1.0), lambda x: -0.25)
+    return (body - bore) ^ box(lo, hi, -50, 50, -50, 50)
 
 
 def fuselage_shell():
@@ -143,6 +173,9 @@ def fuselage_parts():
     outer = fus_outer()
 
     # ---- 前部: ノーズプラグの回り止め切欠き、クリック受け穴、主翼固定ねじボス ----
+    # 差込口から奥をまっすぐな穴にする(ノーズプラグの差込部・後部胴体のスリーブが入るように)
+    front += socket_band(0.0, P.PLUG_SPIGOT_LEN + 0.3)
+    front += socket_band(sp, P.SLEEVE_LEN + 0.3)
     a0, zt0, zb0, _, _ = fus_dims(0.0)
     front -= box(-1.0, P.PLUG_KEY_LEN, -P.PLUG_KEY_W / 2, P.PLUG_KEY_W / 2, zt0 - P.FUS_T_FRONT - 1.0, zt0 + 1.0)
     xd = sp - P.SLEEVE_LEN / 2
@@ -167,14 +200,16 @@ def fuselage_parts():
     front += box(xh - pl / 2, xh + pl / 2, -pw / 2, pw / 2, zb, zb + P.FUS_T_FRONT + pt) ^ outer
 
     # ---- 後部: 差込スリーブ(+ クリック突起)、ペグ穴とパッド、ハッチ開口、尾翼ピボット耳、調整ねじ穴 ----
+    # スリーブは分割面の断面のまままっすぐ(先端 0.6 mm は 0.3 mm 面取りして入れやすく)
     off_o = -P.FIT
-    s_out = fus_inner_offset(sp - P.SLEEVE_LEN, sp + 1.5, off_o)
-    s_in = fus_inner_offset(sp - P.SLEEVE_LEN - 1, sp + 2.5, off_o - P.SLEEVE_T)
+    x_tip = sp - P.SLEEVE_LEN
+    s_out = straight_loft(sp, [(x_tip, off_o - 0.3), (x_tip + 0.6, off_o), (sp + 1.5, off_o)])
+    s_in = straight_loft(sp, [(x_tip - 1, off_o - P.SLEEVE_T), (sp + 2.5, off_o - P.SLEEVE_T)])
     sleeve = s_out - s_in
     # 後部シェルへつなぐ帯(分割面の後ろ 1.5 mm で外皮からスリーブ内面まで)
     bridge = (outer - s_in) ^ box(sp, sp + 1.5, -50, 50, -50, 50)
     rear += sleeve + bridge
-    a_s = fus_dims(xd)[0] - P.FUS_T_FRONT - P.FIT
+    a_s = fus_dims(sp)[0] - P.FUS_T_FRONT - P.FIT
     for sgn in (-1, 1):
         yc = sgn * (a_s + P.DETENT_H - P.DETENT_R)
         rear += m3d.Manifold.sphere(P.DETENT_R, 24).translate([xd, yc, 0])
@@ -222,8 +257,10 @@ def nose_plug():
         hole -= box(-T - 3, 3, -P.PLUG_SPOKE_W / 2, P.PLUG_SPOKE_W / 2, 0, a0).transform(R)
     face -= hole
     # 差込部
-    s_out = fus_inner_offset(-0.5, P.PLUG_SPIGOT_LEN, -P.FIT)
-    s_in = fus_inner_offset(-1.0, P.PLUG_SPIGOT_LEN + 1, -P.FIT - P.PLUG_SPIGOT_T)
+    # 差込口(x=0)の断面のまままっすぐ。奥の端 0.6 mm は 0.3 mm 面取り
+    L = P.PLUG_SPIGOT_LEN
+    s_out = straight_loft(0.0, [(-0.5, -P.FIT), (L - 0.6, -P.FIT), (L, -P.FIT - 0.3)])
+    s_in = straight_loft(0.0, [(-1.0, -P.FIT - P.PLUG_SPIGOT_T), (L + 1, -P.FIT - P.PLUG_SPIGOT_T)])
     plug = face + ((s_out - s_in) ^ box(0, P.PLUG_SPIGOT_LEN, -50, 50, -50, 50))
     # 回り止めキー(上)
     zt0 = fus_dims(0.0)[1]
@@ -232,7 +269,7 @@ def nose_plug():
     plug += key ^ fus_outer()
     # おもり室(下、上面開放の箱。差込部の内側に沿わせる)
     w, h, dpt = P.BALLAST_POCKET
-    zb_in = fus_dims(3.0)[2] + P.FUS_T_FRONT + P.FIT + P.PLUG_SPIGOT_T
+    zb_in = fus_dims(0.0)[2] + P.FUS_T_FRONT + P.FIT + P.PLUG_SPIGOT_T
     cup = box(0.0, dpt, -w / 2, w / 2, zb_in - 2, zb_in + h) \
         - box(0.6, dpt - 0.6, -w / 2 + 0.6, w / 2 - 0.6, zb_in - 1.4, zb_in + h + 1)
     plug += cup ^ s_out
