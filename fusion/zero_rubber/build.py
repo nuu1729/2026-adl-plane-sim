@@ -5,6 +5,8 @@
     python build.py                 # 全部: STL・質量特性・干渉確認・造形範囲確認・図
     python build.py --no-render     # 図を描かない(速い)
     python build.py --only wing_right,h_tail   # 指定部品だけ STL 出力
+    python build.py --nose-variants 3,4,5      # 推力線(ダウン/ライト)を変えたノーズプラグを刷り分け用に出力
+                                               # (3 は 3°/3°、4/5 のように書けばダウン 4°・ライト 5°)
 
 出力
     stl/<部品>.stl                 推奨造形向き(床面 z=0)の STL。スライサーでサポートを付ける
@@ -308,15 +310,52 @@ def jp_font():
 
 
 # ---------------------------------------------------------------------
+def nose_variants(spec):
+    """推力線の角度を変えたノーズプラグを stl/nose_plug_d<ダウン>_r<ライト>.stl に出力し、すきまを確認する。
+    プロペラ・スピナーは軸まわりに回転対称なので、どの角度のノーズプラグにもそのまま使える"""
+    import importlib
+    global PT
+    base = (P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG)
+    front = PT.fuselage_parts()[0]
+    rows = []
+    try:
+        for tok in spec.split(','):
+            d, r = (float(v) for v in tok.split('/')) if '/' in tok else (float(tok),) * 2
+            P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG = d, r
+            PT = importlib.reload(PT)
+            plug, prop = PT.nose_plug(), PT.propeller()
+            # 羽根・ハブとカウル前面のすきま(ハブがかぶさるボスの突き出し部分を除いて測る)
+            s0 = P.PLUG_FACE_T + 0.01
+            boss = geom.cyl_between(PT.axis_pt(s0), PT.axis_pt(P.derived()['BOSS_FRONT_S'] + 1),
+                                    P.derived()['PLUG_BOSS_D'] / 2 + 0.6, 48)
+            g_face = prop.min_gap(plug - boss, 5.0)
+            g_fus = prop.min_gap(front, 5.0)
+            v_fus = (plug ^ front).volume()
+            name = f'nose_plug_d{d:g}_r{r:g}'
+            geom.write_stl(os.path.join(STL, f'{name}.stl'), print_pose('nose_plug', plug))
+            rows.append((name, d, r, plug.volume() / 1000 * P.RESIN_DENSITY, g_face, g_fus, v_fus))
+    finally:
+        P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG = base
+        PT = importlib.reload(PT)
+    print('| ファイル | ダウン | ライト | 質量 g | 羽根・ハブ↔カウル前面 mm | プロペラ↔前部胴体 mm | ノーズ∩前部胴体 mm³ |')
+    print('|---|---|---|---|---|---|---|')
+    for n, d, r, m, g1, g2, v in rows:
+        print(f'| stl/{n}.stl | {d:g}° | {r:g}° | {m:.2f} | {g1:.2f} | {g2:.2f} | {v:.3f} |')
+
+
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     ap = argparse.ArgumentParser()
     ap.add_argument('--no-render', action='store_true')
     ap.add_argument('--only', default='')
+    ap.add_argument('--nose-variants', default='', help='例: 3,4,5 または 3/4,5/5(ダウン/ライト °)')
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(STL, exist_ok=True)
+    if a.nose_variants:
+        nose_variants(a.nose_variants)
+        return
     t0 = time.time()
     parts, hw = PT.build_all()
     print(f'build {time.time() - t0:.1f} s')

@@ -51,6 +51,7 @@ cd fusion/zero_rubber
 python build.py                # STL・質量特性(慣性含む)・干渉確認・寸法表・図(約 30 秒)
 python build.py --no-render    # 図を描かない(約 8 秒)
 python build.py --only wing_right,h_tail   # 指定部品だけ STL を出す
+python build.py --nose-variants 3,4,5      # 推力線 3°・4°・5° のノーズプラグを刷り分け用に出す
 python aero.py                 # 空力・重量・動力の計算 → out/aero_report.md
 python aero.py --sweep         # ゴム本数・長さ・プロペラ寸法の比較(約 2 分)
 python sim6dof.py              # 6 自由度で 1 回飛ばして要約を表示
@@ -288,7 +289,7 @@ CAD 上の干渉確認([out/checks.md](out/checks.md)): 全 22 部品・市販�
 | 巻数 60 % / 90 % | 7.5 / 11.0 | 51 / 77 | |
 | 後流の旋回なし / 後流なし | 8.2 / 7.4 | 65 / 64 | モデルの不確かさが大きい部分 |
 
-後流の扱いで結果が大きく変わるのは、主翼付け根に当たるプロペラの旋回流が、トルクで左へ傾こうとする機体を右へ戻しているためです。推力線の最適値はこの部分のモデルに左右されるので、**ノーズプラグ(1.2 g)をダウン/ライト 3°・4°・5° で刷り分け、試験飛行で選ぶ**ことを勧めます(params.py の DOWN_THRUST_DEG / RIGHT_THRUST_DEG を変えて `python build.py --only nose_plug`)。
+後流の扱いで結果が大きく変わるのは、主翼付け根に当たるプロペラの旋回流が、トルクで左へ傾こうとする機体を右へ戻しているためです。推力線の最適値はこの部分のモデルに左右されるので、**ノーズプラグ(1.2 g)をダウン/ライト 3°・4°・5° で刷り分け、試験飛行で選ぶ**ことを勧めます。3°・4°・5°(ダウン・ライト同じ角度)は [stl/nose_plug_d3_r3.stl](stl/nose_plug_d3_r3.stl)・[d4_r4](stl/nose_plug_d4_r4.stl)(= nose_plug.stl)・[d5_r5](stl/nose_plug_d5_r5.stl) に出力してあります(`python build.py --nose-variants 3,4,5`。`4/5` のように書けばダウンとライトを別々に指定できる)。プロペラとスピナーはどの角度にもそのまま使えます。角度を大きくするほど羽根の付け根とカウル前面が近づきます(3°: 1.4 mm、4°: 1.2 mm、5°: 1.0 mm)。
 
 ## 8. ゴム動力機構
 
