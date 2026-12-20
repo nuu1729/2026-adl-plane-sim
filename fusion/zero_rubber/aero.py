@@ -40,15 +40,12 @@ D = P.derived()
 
 # CAD がまだ無いときの見積もり (質量 g, 重心 x mm, 重心 z mm)
 ESTIMATE = {
-    'fuselage_front': (5.6, 62.0, 0.0),
-    'fuselage_rear': (2.6, 168.0, 1.0),
+    'fuselage_front': (11.8, 74.0, -3.0),      # 主翼中央部と一体
+    'fuselage_rear': (4.9, 185.0, 7.0),        # 尾翼と一体
     'nose_plug': (0.7, 2.0, 0.0),
     'hatch': (0.25, 181.0, -6.0),
-    'wing_center': (1.5, 86.0, -17.0),
     'wing_left': (3.7, 84.0, -11.0),
     'wing_right': (3.7, 84.0, -11.0),
-    'h_tail': (1.7, 204.0, 13.0),
-    'v_tail': (0.6, 202.0, 33.0),
     'propeller': (1.4, -8.0, 0.0),
     'spinner': (0.15, -15.0, 0.0),
 }
@@ -314,8 +311,6 @@ def hub_contact_r():
 def hardware(rub):
     """市販部品・異素材(名前: 質量 g, x, z)"""
     hw = {}
-    hw['wing_screws (M2x10 ナイロン x2)'] = (0.09, sum(D['SCREW_X']) / 2, -16.0)
-    hw['ht_screw (M2x20 ナイロン) + シリコンチューブ'] = (0.10, P.HT_SCREW_X, 4.0)
     hw['rubber_motor'] = (rub.mass, (D['RUBBER_FRONT_X'] + P.MOTOR_PEG_X) / 2, P.MOTOR_PEG_Z / 2)
     hw['glue・塗装なし(接着剤)'] = (0.15, 90.0, -8.0)
     return hw
@@ -565,7 +560,7 @@ def structure(R, rub):
         if sig > worst:
             worst, at = sig, y
     s['spar_stress_MPa'], s['spar_stress_at'] = worst, at
-    # 差込部の面圧(ジョイナーが wing_center の穴の中で、差込長さの 2/3 の偶力で支える)
+    # 差込部の面圧(ジョイナーが前部胴体の中央部の穴の中で、差込長さの 2/3 の偶力で支える)
     F = M_j / (P.SPAR_SOCKET_LEN * 2 / 3)
     s['socket_bearing_MPa'] = F / (P.JOINER_W * 3.0)              # 投影面積: 幅 x 有効長 3 mm
     # ゴムの張力(巻き上げ時。経験的に 最大トルク / (0.35 x モーター束の半径) 程度)
@@ -580,10 +575,12 @@ def structure(R, rub):
     r_i, r_o = P.RUBBER_BORE_D / 2, D['PLUG_BOSS_D'] / 2 - P.PLUG_BOSS_TIP_CH
     s['hub_face_MPa'] = T_motor / (math.pi * (r_o ** 2 - r_i ** 2))
     s['hub_fric'] = rub.hub_friction()
-    peg_span = 2 * PT_fus_half_width(P.MOTOR_PEG_X)  # 左右の胴体の穴の間(ハッチのフランジの支えは見込まない)
+    peg_span = 2 * PT_fus_half_width(P.MOTOR_PEG_X)  # 左右の胴体の外面の間(ボス・フランジの支えは見込まない。保守側)
     Mp = T_motor * peg_span / 4 / 1000
     s['peg_stress_MPa'] = Mp / (math.pi * (P.MOTOR_PEG_D / 1000) ** 3 / 32) / 1e6
-    s['peg_bearing_MPa'] = (T_motor / 2) / ((P.FUS_T_REAR + P.MOTOR_PEG_PAD_T) * P.MOTOR_PEG_D)
+    # 穴の支え面: 胴体の外面からボスの内面(ハッチ開口の縁)まで + 外側のボス
+    s['peg_bearing_MPa'] = (T_motor / 2) / ((PT_fus_half_width(P.MOTOR_PEG_X) - P.HATCH_HALF_W + P.MOTOR_PEG_PAD_T)
+                                            * P.MOTOR_PEG_D)
     # 射出フック(スリングの張力 15 N、根元曲げ)
     Fs = 15.0
     Mh = Fs * P.LAUNCH_HOOK_DROP

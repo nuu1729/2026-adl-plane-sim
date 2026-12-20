@@ -193,9 +193,9 @@ class Airplane:
                     cvec = cvec * [1, -1, 1]
                     svec = np.array([0.0, PT.CG, -PT.SG])             # 左翼でも「右向き」にとる
                 rows.append((r, cvec, svec, c * ds, c, 0))
-        # 水平尾翼(ピボットまわりに取付角だけ回す)
+        # 水平尾翼(回転中心まわりに取付角だけ回す)
         hx, zp = PT.D['HT_PIVOT_X'], PT.ht_pivot_z()
-        mid = PT.ht_levels()[2]
+        mid = PT.ht_levels()[1]
         Rt = geom.rot_matrix('y', cfg['ht_incidence_deg'])
         piv = np.array([hx, 0, zp])
         half = P.HT_SPAN / 2
@@ -209,7 +209,7 @@ class Airplane:
                 r = Rt @ (np.array([x_le + 0.25 * c, side * e * half, mid]) - piv) + piv
                 rows.append((r, Rt @ np.array([-1.0, 0, 0]), np.array([0.0, 1, 0]), c * de * half, c, 1))
         # 垂直尾翼(水平尾翼の上に立つ。方向舵タブは取付角として入れる)
-        zr = PT.ht_levels()[3]
+        zr = PT.ht_levels()[2]
         nv = 6
         dl = math.radians(cfg['rudder_deg'])
         Sv_geo = 0.0
@@ -673,7 +673,7 @@ def trim_glide(ac, V_guess=7.2):
 
 def retrim_incidence(over, CL=0.70, lo=-5.0, hi=2.0):
     """設定 over のもとで、ゴムが切れた後の滑空が CL になる水平尾翼取付角 [°](二分法)。
-    重心を動かしたら尾翼の調整ねじで合わせ直す、という実際の手順に相当。取付角を + にすると CL は下がる"""
+    重心を動かしたら水平尾翼の後縁のタブで合わせ直す、という実際の手順に相当。取付角を + にすると CL は下がる"""
     def cl_at(inc):
         o = dict(over)
         o['ht_incidence_deg'] = inc
