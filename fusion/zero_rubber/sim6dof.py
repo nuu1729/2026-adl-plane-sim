@@ -140,12 +140,6 @@ class Airplane:
             items.append((d['mass_g'] * s, np.array(d['cg']), np.array(d['inertia_gmm2']) * s))
         for name, (m, x, z) in aero.hardware(self.rub).items():
             I = np.zeros((3, 3))
-            if name.startswith('spar_rods'):
-                for sy in (+1, -1):        # 左右 2 本(y = 1〜121 の棒)
-                    L = P.SPAR_ROD_LEN
-                    items.append((m / 2, np.array([x, sy * (1 + L / 2), z]), np.diag([0, 0, 0.0]) +
-                                  np.diag([m / 2 * L * L / 12, 0, m / 2 * L * L / 12])))
-                continue
             if name == 'rubber_motor':
                 L = PT.D['MOTOR_HOOK_DIST']
                 I = np.diag([0, m * L * L / 12, m * L * L / 12])
@@ -167,7 +161,7 @@ class Airplane:
         self.I_inv = np.linalg.inv(self.I)
         # プロペラ(+スピナー)の回転軸まわりの慣性
         t = PT.FWD
-        Ip = sum(t @ np.array(mp['parts'][k]['inertia_gmm2']) @ t for k in ('propeller', 'spinner'))
+        Ip = sum(t @ np.array(mp['parts'][k]['inertia_gmm2']) @ t for k in ('propeller', 'spinner', 'rubber_bar') if k in mp['parts'])
         self.Ip = Ip * 1e-9
 
     def to_body(self, p_cad):
@@ -199,9 +193,9 @@ class Airplane:
                     cvec = cvec * [1, -1, 1]
                     svec = np.array([0.0, PT.CG, -PT.SG])             # 左翼でも「右向き」にとる
                 rows.append((r, cvec, svec, c * ds, c, 0))
-        # 水平尾翼(ピボットまわりに取付角だけ回す)
+        # 水平尾翼(回転中心まわりに取付角だけ回す)
         hx, zp = PT.D['HT_PIVOT_X'], PT.ht_pivot_z()
-        mid = PT.ht_levels()[2]
+        mid = PT.ht_levels()[1]
         Rt = geom.rot_matrix('y', cfg['ht_incidence_deg'])
         piv = np.array([hx, 0, zp])
         half = P.HT_SPAN / 2
@@ -215,7 +209,7 @@ class Airplane:
                 r = Rt @ (np.array([x_le + 0.25 * c, side * e * half, mid]) - piv) + piv
                 rows.append((r, Rt @ np.array([-1.0, 0, 0]), np.array([0.0, 1, 0]), c * de * half, c, 1))
         # 垂直尾翼(水平尾翼の上に立つ。方向舵タブは取付角として入れる)
-        zr = PT.ht_levels()[3]
+        zr = PT.ht_levels()[2]
         nv = 6
         dl = math.radians(cfg['rudder_deg'])
         Sv_geo = 0.0
@@ -679,7 +673,7 @@ def trim_glide(ac, V_guess=7.2):
 
 def retrim_incidence(over, CL=0.70, lo=-5.0, hi=2.0):
     """設定 over のもとで、ゴムが切れた後の滑空が CL になる水平尾翼取付角 [°](二分法)。
-    重心を動かしたら尾翼の調整ねじで合わせ直す、という実際の手順に相当。取付角を + にすると CL は下がる"""
+    重心を動かしたら水平尾翼の後縁のタブで合わせ直す、という実際の手順に相当。取付角を + にすると CL は下がる"""
     def cl_at(inc):
         o = dict(over)
         o['ht_incidence_deg'] = inc

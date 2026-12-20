@@ -3,8 +3,8 @@
 零戦型ゴム動力機 部品のソリッド生成(すべて組立状態の座標。単位 mm)
 
     build_all() -> (parts, hardware)
-        parts    : {名前: Manifold}  光造形で作る部品
-        hardware : {名前: Manifold}  市販品・異素材(カーボン棒、ねじ、シリコンチューブ)。表示と干渉確認用
+        parts    : {名前: Manifold}  3D プリンター(FDM・PLA)で作る部品
+        hardware : {名前: Manifold}  市販品(主翼固定のナイロンねじ)。表示と干渉確認用
 
 座標系は params.py の説明どおり(X 後ろ、Y 右、Z 上、推力線 Z=0)。
 """
@@ -197,7 +197,7 @@ def fuselage_parts():
     rear = shell ^ box(sp, big + P.FUS_LEN, -big, big, -big, big)
     outer = fus_outer()
 
-    # ---- 前部: ノーズプラグの回り止め切欠き、クリック受け穴、主翼固定ねじボス ----
+    # ---- 前部: ノーズプラグの回り止め切欠き、クリック受け穴(主翼中央部は wing_center() を一体にする) ----
     # 差込口から奥をまっすぐな穴にする(ノーズプラグの差込部・後部胴体のスリーブが入るように)
     front += socket_band(0.0, P.PLUG_SPIGOT_LEN + 0.3)
     front += socket_band(sp, P.SLEEVE_LEN + 0.3)
@@ -205,12 +205,6 @@ def fuselage_parts():
     front -= box(-1.0, P.PLUG_KEY_LEN, -P.PLUG_KEY_W / 2, P.PLUG_KEY_W / 2, zt0 - P.FUS_T_FRONT - 1.0, zt0 + 1.0)
     xd = sp - P.SLEEVE_LEN / 2
     front -= cyl_between((xd, -40, 0), (xd, 40, 0), P.DETENT_HOLE_D / 2)
-    for sx in D['SCREW_X']:
-        zb = fus_dims(sx)[2]
-        boss = cyl_between((sx, 0, zb - 1.0), (sx, 0, zb + P.FUS_T_FRONT + P.SCREW_BOSS_H), P.SCREW_BOSS_D / 2)
-        front += boss ^ outer
-        front -= cyl_between((sx, 0, zb - 3.0), (sx, 0, zb + P.FUS_T_FRONT + P.SCREW_BOSS_H - 0.6),
-                             P.SCREW_PILOT_D / 2)
 
     # 射出フック(後傾した柱)+ 内側の補強板
     xh = D['LAUNCH_HOOK_X']
@@ -224,7 +218,7 @@ def fuselage_parts():
     pl, pw, pt = P.LAUNCH_HOOK_PAD
     front += box(xh - pl / 2, xh + pl / 2, -pw / 2, pw / 2, zb, zb + P.FUS_T_FRONT + pt) ^ outer
 
-    # ---- 後部: 差込スリーブ(+ クリック突起)、ペグ穴とパッド、ハッチ開口、尾翼ピボット耳、調整ねじ穴 ----
+    # ---- 後部: 差込スリーブ(+ クリック突起)、ペグ穴とボス、ハッチ開口、尾翼(一体) ----
     # スリーブは分割面の断面のまままっすぐ(先端 0.6 mm は 0.3 mm 面取りして入れやすく)
     off_o = -P.FIT
     x_tip = sp - P.SLEEVE_LEN
@@ -239,33 +233,22 @@ def fuselage_parts():
         yc = sgn * (a_s + P.DETENT_H - P.DETENT_R)
         rear += m3d.Manifold.sphere(P.DETENT_R, 24).translate([xd, yc, 0])
 
+    # ペグは胴体の側面から左右に通す。穴のまわりはボス(外へ PAD_T、内側へはハッチ開口の縁まで)で
+    # 支え面を長くする(ゴムの張力で穴の前側が押される)
     px, pz = P.MOTOR_PEG_X, P.MOTOR_PEG_Z
     a_p = fus_dims(px)[0]
     for sgn in (-1, 1):
-        rear += cyl_between((px, sgn * (a_p - 0.6), pz), (px, sgn * (a_p + P.MOTOR_PEG_PAD_T), pz),
-                            P.MOTOR_PEG_PAD_D / 2)
-    rear -= cyl_between((px, -30, pz), (px, 30, pz), P.MOTOR_PEG_D / 2 + P.ROD_FIT)
+        rear += cyl_between((px, sgn * P.HATCH_HALF_W, pz), (px, sgn * (a_p + P.MOTOR_PEG_PAD_T), pz),
+                            P.MOTOR_PEG_PAD_D / 2, 48)
+    rear -= cyl_between((px, -30, pz), (px, 30, pz), P.MOTOR_PEG_D / 2 + P.FIT, 48)
 
     rear -= box(P.HATCH_X0, P.HATCH_X1, -P.HATCH_HALF_W, P.HATCH_HALF_W, -40, -1.5)
 
-    hx, zp = D['HT_PIVOT_X'], ht_pivot_z()
-    yl = P.HT_KEEL_W / 2 + P.FIT + P.LUG_T / 2
-    for sgn in (-1, 1):
-        y0, y1 = sgn * yl - P.LUG_T / 2, sgn * yl + P.LUG_T / 2
-        lug = box(hx - 1.7, hx + 1.7, y0, y1, fus_dims(hx)[1] - 1.5, zp)
-        lug += cyl_between((hx, y0, zp), (hx, y1, zp), 1.7, 32)
-        rear += lug
-    rear -= cyl_between((hx, -20, zp), (hx, 20, zp), P.HT_PIVOT_D / 2 + P.ROD_FIT)
-
-    sx = P.HT_SCREW_X
-    zb = fus_dims(sx)[2]
-    z_seat = ht_screw_seat_z()
-    pad = cyl_between((sx, 0, zb - 1.0), (sx, 0, zb + P.FUS_T_REAR + 0.8), 2.6)
-    rear += pad ^ outer
-    # ねじ頭の座ボス(胴体下面から下へ。零戦の尾輪の位置)
-    rear += cyl_between((sx, 0, z_seat), (sx, 0, zb + 1.0), 2.3, 32) ^ \
-        (box(sx - 5, sx + 5, -5, 5, z_seat, zb + 1.0) - fus_loft(xs_between(sx - 4, sx + 4, 1.0), lambda x: -P.FUS_T_REAR))
-    rear -= cyl_between((sx, 0, z_seat - 3), (sx, 0, fus_dims(sx)[1] + 3), (P.SCREW_D + 0.3) / 2)
+    # 水平尾翼・垂直尾翼・背びれ。胴体の中(ゴム室)へは出さない
+    cavity = fus_loft(xs_between(P.FUS_SPLIT_X, P.FUS_LEN - P.FUS_T_REAR, 1.0), lambda x: -P.FUS_T_REAR)
+    rear += tail_unit() - cavity
+    rear += tail_base_fillet() - cavity
+    rear += tail_skin_doubler()
     return front, rear
 
 
@@ -331,10 +314,28 @@ def hatch():
         (box(px - 6, px + 6, -yo, yo, -40, -1.5 - f) ^ fus_loft(xr, lambda x: -f))
     for sgn in (-1, 1):
         y0, y1 = sorted((sgn * yo, sgn * (yo - P.HATCH_FLANGE_T)))
-        fl = box(px - 4, px + 4, y0, y1, -40, pz) + cyl_between((px, y0, pz), (px, y1, pz), 2.4, 32)
+        r_fl = P.MOTOR_PEG_D / 2 + P.FIT + 1.2
+        fl = box(px - 4, px + 4, y0, y1, -40, pz) + cyl_between((px, y0, pz), (px, y1, pz), r_fl, 32)
         h += fl ^ room
-    h -= cyl_between((px, -30, pz), (px, 30, pz), P.MOTOR_PEG_D / 2 + P.ROD_FIT)
+    h -= cyl_between((px, -30, pz), (px, 30, pz), P.MOTOR_PEG_D / 2 + P.FIT)
     return h
+
+
+def motor_peg():
+    """機尾のゴム掛けペグ。胴体の側面の穴 → ハッチのフランジ → ゴムの輪 → フランジ → 反対側の穴 と通す。
+    +Y 側に抜け止めの頭、反対側の先端は面取り(差し込みやすく)。
+    下面(-Z)を半径の MOTOR_PEG_FLAT 倍の所で平らに切り、そこを床にして寝かせて刷る
+    (押出がペグの長さ方向に並んで曲げに強い。張力は前向きなので、当たる前側は丸いまま)"""
+    px, pz = P.MOTOR_PEG_X, P.MOTOR_PEG_Z
+    r = P.MOTOR_PEG_D / 2
+    y_out = fus_dims(px)[0] + P.MOTOR_PEG_PAD_T          # ボスの外面
+    y_tip = -(y_out + P.MOTOR_PEG_PROTRUDE)
+    hd, ht = P.MOTOR_PEG_HEAD
+    peg = cyl_between((px, y_tip + 0.6, pz), (px, y_out + 0.05, pz), r, 48)
+    peg += cyl_between((px, y_tip, pz), (px, y_tip + 0.61, pz), r, 48, r1=r - 0.6)
+    peg += cyl_between((px, y_out + 0.05, pz), (px, y_out + 0.05 + ht, pz), hd / 2, 48)
+    z_flat = pz - P.MOTOR_PEG_FLAT * r
+    return peg ^ box(px - 10, px + 10, y_tip - 1, y_out + ht + 1, z_flat, pz + 10)
 
 
 # =====================================================================
@@ -349,14 +350,17 @@ def c_lin(s):
 
 
 _YC_SPAR = float(camber(P.SPAR_FRAC, M_W, P_W)[0])
+K_CH = P.SPAR_CHAMFER          # 前縁側の斜面(深さ 1 に対して翼弦方向 K_CH。前縁を下にして刷るとき鉛直から 40°)
 
 
 def x_rod(s):
+    """主桁(= ねじり下げの回転軸)の翼弦方向位置"""
     return D['WING_REF_X'] - (P.WING_REF_FRAC - P.SPAR_FRAC) * c_lin(s)
 
 
-def z_rod(s):
-    return _YC_SPAR * c_lin(s) - P.WING_T / 2 - P.SPAR_GAP - P.SPAR_ROD_D / 2
+def z_axis(s):
+    """ねじり軸の z'(桁の位置の翼板中立面)"""
+    return _YC_SPAR * c_lin(s)
 
 
 def theta(s):
@@ -367,7 +371,7 @@ def theta(s):
 def twist2d(pts, s):
     """局所 (x, z') 点列を桁(ねじり軸)まわりに取付角 + ねじり下げだけ回す"""
     th = theta(s)
-    xr, zr = x_rod(s), z_rod(s)
+    xr, zr = x_rod(s), z_axis(s)
     dx, dz = pts[:, 0] - xr, pts[:, 1] - zr
     c, sn = math.cos(th), math.sin(th)
     return np.stack([xr + dx * c + dz * sn, zr - dx * sn + dz * c], 1)
@@ -406,10 +410,6 @@ def camber_z(x, s):
     return float(camber((x - x_le) / c, M_W, P_W)[0] * c)
 
 
-def rod_point(s, z0):
-    return to_world(np.array([[x_rod(s), z_rod(s)]]), s, z0)[0]
-
-
 def wing_z0():
     """中心での翼上面が胴体下面から WING_GAP_FUS 下になる z0(翼面の基準高さ)"""
     need = []
@@ -432,27 +432,72 @@ def _z0():
     return Z0
 
 
+# ---- 主桁・ジョイナー(ねじり前の局所座標 (x, z')) ----
+def spar_poly(s, w, z_bot, xc=None, n=12):
+    """桁の断面: 下面 z_bot・下面の幅 w(中心 xc)。後縁側は垂直、前縁側は K_CH の斜面で翼板下面へ。
+    上辺は翼板の中へ 0.2 食い込ませて一体にする"""
+    xc = x_rod(s) if xc is None else xc
+    x_lb, xb = xc - w / 2, xc + w / 2
+    z_skin = camber_z(xc, s) - P.WING_T / 2
+    xa = x_lb - K_CH * (z_skin - z_bot)
+    xs = np.linspace(xa, xb, n)
+    top = np.array([[x, camber_z(x, s) - P.WING_T / 2 + 0.2] for x in xs])
+    return np.vstack([top, [[xb, z_bot], [x_lb, z_bot]]])
+
+
+def joiner_ref():
+    """ジョイナーの基準: 翼弦方向の中心 x と、穴の天井の z'(付け根 S0 の断面で)"""
+    xs = x_rod(S0)
+    zt = camber_z(xs, S0) - P.WING_T / 2 - P.JOINER_TOP_GAP
+    return xs, zt
+
+
+def joiner_rect(grow_x, z_lo, z_hi):
+    xs, _ = joiner_ref()
+    hw = P.JOINER_W / 2 + grow_x
+    return np.array([[xs - hw, z_lo], [xs + hw, z_lo], [xs + hw, z_hi], [xs - hw, z_hi]])
+
+
+def joiner_hole_rect():
+    _, zt = joiner_ref()
+    f = P.PIN_FIT
+    return joiner_rect(f, zt - P.JOINER_H - 2 * f, zt)
+
+
+def spar_root_poly(s=None):
+    """ジョイナーの穴を囲む太い桁の断面(主翼の付け根側・前部胴体の中央部の受け)"""
+    xs, zt = joiner_ref()
+    f, wl = P.PIN_FIT, P.JOINER_WALL
+    z_bot = zt - P.JOINER_H - 2 * f - wl
+    return spar_poly(S0, P.JOINER_W + 2 * f + 2 * wl, z_bot, xc=xs), z_bot
+
+
+def joiner_body(side='right'):
+    """ジョイナー(平置きで刷る角棒)。組立状態: 前部胴体の中央部の穴の奥 0.3 手前 〜 主翼の穴の奥 0.3 手前。両端 0.4 面取り"""
+    z0 = _z0()
+    _, zt = joiner_ref()
+    f = P.PIN_FIT
+    s_a, s_b = S0 - P.SPAR_SOCKET_LEN + 0.3, S0 + P.JOINER_IN_WING - 0.3
+    ch = 0.4
+    rings = []
+    for s, g in ((s_a, -ch), (s_a + ch, 0.0), (s_b - ch, 0.0), (s_b, -ch)):
+        r = joiner_rect(g, zt - f - P.JOINER_H - g, zt - f + g)
+        rings.append(to_world(twist2d(r, S0), s, z0))
+    j = loft(rings)
+    return j.mirror([0, 1, 0]) if side == 'left' else j
+
+
 def root_profile(s):
-    """付け根リブ/中央部側壁の断面(ねじり前の局所座標)。上辺 = 翼板中立面、下辺 = 平ら"""
+    """付け根リブ/中央部側壁の断面(ねじり前の局所座標)。上辺 = 翼板中立面、下辺 = 桁の下面と同じ高さで平ら。
+    前縁側の下の角は K_CH の斜面(前縁を下にして刷るとき張り出さない)"""
     x_le, c = geom.wing_planform(abs(s) / S_TIP, P)
-    xs = np.linspace(x_le + 1.0, x_le + c - 1.0, 30)
+    xa, xb = x_le + 1.0, x_le + c - 1.0
+    xs = np.linspace(xa, xb, 30)
     top = np.array([[x, camber_z(x, s)] for x in xs])
-    zb = z_rod(s) - P.SPAR_ROD_D / 2 - P.ROOT_DEPTH
-    poly = np.vstack([top, [[xs[-1], zb], [xs[0], zb]]])
-    return poly, zb
-
-
-def pin_point(s):
-    x_le, c = geom.wing_planform(abs(S0) / S_TIP, P)
-    xp = x_le + P.PIN_FRAC * c
-    zp = camber_z(xp, S0) - P.WING_T / 2 - 0.5 - P.PIN_D / 2
-    return xp, zp
-
-
-def pin_boss_poly():
-    xp, zp = pin_point(S0)
-    zt = camber_z(xp, S0)
-    return np.array([[xp - 1.7, zp - 1.5], [xp + 1.7, zp - 1.5], [xp + 1.7, zt], [xp - 1.7, zt]])
+    _, zb = spar_root_poly()
+    x_c = xa + K_CH * (top[0, 1] - zb)
+    poly = np.vstack([top, [[xb, zb], [x_c, zb]]])
+    return poly, zb, xa, xb
 
 
 def s_dir():
@@ -464,6 +509,21 @@ def Z0_SHIFT():
     return _z0() * SG
 
 
+def spar_stations():
+    """主桁の断面の並び [(s, 局所断面)]。ジョイナーの穴の区間は太い断面のまま、その先で細くしてテーパー"""
+    poly_r, _ = spar_root_poly()
+    s1 = S0 + P.JOINER_IN_WING + 1.0
+    s2 = s1 + 4.0
+    out = [(s1, twist2d(poly_r, S0))]
+    for s in np.linspace(s2, P.SPAR_END_S, 14):
+        u = (s - s2) / (P.SPAR_END_S - s2)
+        h = P.SPAR_H_ROOT + (P.SPAR_H_TIP - P.SPAR_H_ROOT) * u
+        w = P.SPAR_W_ROOT + (P.SPAR_W_TIP - P.SPAR_W_ROOT) * u
+        zb = camber_z(x_rod(s), s) - P.WING_T / 2 - h
+        out.append((s, twist2d(spar_poly(s, w, zb), s)))
+    return out
+
+
 def wing_half_right():
     z0 = _z0()
     s_end = S_TIP * 0.9997
@@ -471,7 +531,7 @@ def wing_half_right():
     ss = S0 + (s_end - S0) * np.sin(us * math.pi / 2)
     plate = loft([wing_section(s, z0, P.WING_T) for s in ss])
     parts = [plate]
-    # リブ
+    # リブ(前縁側の立ち上がりは K_CH の斜面までに抑える)
     k = 1
     while True:
         si = S0 + k * P.RIB_PITCH
@@ -483,112 +543,95 @@ def wing_half_right():
         dmax = P.RIB_DEPTH * math.sqrt(c / _c0)
         w = (xs - xa) / (xb - xa)
         dep = 0.3 + (dmax - 0.3) * np.sin(np.pi * w) ** 0.6
+        dep = np.minimum(dep, 0.3 + (xs - xa) / K_CH)
         top = np.array([[x, camber_z(x, si)] for x in xs])
         bot = np.stack([xs, top[:, 1] - P.WING_T / 2 - dep], 1)[::-1]
         poly = twist2d(np.vstack([top, bot]), si)
         parts.append(slab_local(poly, si - P.RIB_T / 2, si + P.RIB_T / 2, z0))
         k += 1
-    # 主桁の溝(ロッド中心より少し下まで包み、下から押し込んで接着)
-    r_h = P.SPAR_ROD_D / 2 + P.ROD_FIT
-    s_rod_end = S0 + (P.SPAR_ROD_LEN - P.SPAR_SOCKET_LEN)
-    rings = []
-    for s in np.linspace(S0, s_rod_end + 1.0, 30):
-        xr, zr = x_rod(s), z_rod(s)
-        ztop = zr + P.SPAR_ROD_D / 2 + P.SPAR_GAP + P.WING_T / 2
-        rect = np.array([[xr - r_h - P.SPAR_WALL, zr - 0.15], [xr + r_h + P.SPAR_WALL, zr - 0.15],
-                         [xr + r_h + P.SPAR_WALL, ztop], [xr - r_h - P.SPAR_WALL, ztop]])
-        rings.append(to_world(twist2d(rect, s), s, z0))
-    parts.append(loft(rings))
-    # 付け根リブ・ピンボス
-    poly, _ = root_profile(S0)
+    # 主桁: 付け根〜ジョイナーの穴の先までは穴を囲む太い断面、その先はテーパー
+    poly_r, _ = spar_root_poly()
+    st = spar_stations()
+    parts.append(slab_local(twist2d(poly_r, S0), S0 - 0.5, st[0][0], z0))
+    parts.append(loft([to_world(p, s, z0) for s, p in st]))
+    # 付け根リブ
+    poly, _, _, _ = root_profile(S0)
     parts.append(slab_local(twist2d(poly, S0), S0, S0 + P.ROOT_RIB_T, z0))
-    parts.append(slab_local(twist2d(pin_boss_poly(), S0), S0, S0 + 6.0, z0))
     w_ = m3d.Manifold.batch_boolean(parts, m3d.OpType.Add)
     w_ = w_.trim_by_plane(s_dir().tolist(), S0 + Z0_SHIFT())     # 付け根面(s = S0)より外だけ
-    # 穴: 主桁、ピン
-    w_ -= cyl_between(rod_point(S0 - 1, z0), rod_point(s_rod_end, z0), r_h, 24)
-    xp, zp = twist2d(np.array([pin_point(S0)]), S0)[0]
-    pa = to_world(np.array([[xp, zp]]), S0 - 1, z0)[0]
-    pb = to_world(np.array([[xp, zp]]), S0 + 5.5, z0)[0]
-    w_ -= cyl_between(pa, pb, P.PIN_D / 2 + P.ROD_FIT, 16)
+    # ジョイナーの穴
+    w_ -= slab_local(twist2d(joiner_hole_rect(), S0), S0 - 1.0, S0 + P.JOINER_IN_WING, z0)
     return w_
 
 
-def wing_center_envelope(z0, keel_bot):
-    """中央部のウェブを翼板の上面までに抑えるための領域(翼板中立面より下 + 翼板厚)"""
-    rings = []
-    for s in np.linspace(-1.5, 1.5, 3):
-        x_le, c = geom.wing_planform(abs(s) / S_TIP, P)
-        xs = np.linspace(x_le - 1, x_le + c + 1, 40)
-        top = np.array([[x, camber_z(min(max(x, x_le), x_le + c), s) + P.CENTER_T / 2] for x in xs])
-        bot = np.stack([xs, np.full(len(xs), -30.0)], 1)[::-1]
-        rings.append(to_world(twist2d(np.vstack([top, bot]), s), s, z0))
-    return loft(rings)
+def _ccw(poly):
+    poly = np.asarray(poly, float)
+    return poly[::-1] if geom._area2(poly) < 0 else poly
 
 
 def wing_center():
+    """主翼中央部(前部胴体と一体)。翼板・左右の側壁(ジョイナーの角穴)・中央キールを胴体の下面に一体で付ける。
+    前部胴体と同じく機首を下にして刷るので、翼板の前縁の前に、胴体下面から 40°(K_CH)で下りるフェアリングを付けて
+    前縁を胴体から立ち上げる(前縁が宙に浮かない)"""
     z0 = _z0()
     parts = []
     ss = np.linspace(-1.5, S0, 6)
     parts.append(loft([wing_section(s, z0, P.CENTER_T) for s in ss]))
-    # 側壁(付け根リブと同じ断面を上へ伸ばし、あとで胴体形状で削る)
-    poly, zb = root_profile(S0)
-    wall = np.array([[poly[0, 0], zb], [poly[-3, 0], zb], [poly[-3, 0], 16.0], [poly[0, 0], 16.0]])
+    # 側壁(付け根リブと同じ断面を上へ伸ばし、あとで胴体の中を削る)。前縁側は上下とも K_CH の斜面
+    poly, zb, xa, xb = root_profile(S0)
+    zc = poly[0, 1]
+    wall = np.array([[xa + K_CH * (zc - zb), zb], [xb, zb], [xb, 16.0], [xa + K_CH * (16.0 - zc), 16.0], [xa, zc]])
     parts.append(slab_local(twist2d(wall, S0), S0 - P.CENTER_WALL_T, S0, z0))
-    # ロッド差込筒・ピンボス
-    r_h = P.SPAR_ROD_D / 2 + P.ROD_FIT
-    parts.append(cyl_between(rod_point(S0 - P.SPAR_SOCKET_LEN - 1.0, z0), rod_point(S0, z0), r_h + 0.8, 24))
-    parts.append(slab_local(twist2d(pin_boss_poly(), S0), S0 - 6.0, S0, z0))
+    # ジョイナーの受け(主翼の付け根の桁と同じ断面)
+    poly_r, _ = spar_root_poly()
+    parts.append(slab_local(twist2d(poly_r, S0), S0 - P.SPAR_SOCKET_LEN - 1.0, S0, z0))
     half = m3d.Manifold.batch_boolean(parts, m3d.OpType.Add)
     half = half.trim_by_plane((-s_dir()).tolist(), -(S0 + Z0_SHIFT()))   # 付け根面より内側だけ
-    xp, zp = twist2d(np.array([pin_point(S0)]), S0)[0]
-    pa = to_world(np.array([[xp, zp]]), S0 - P.PIN_LEN / 2 - 0.5, z0)[0]
-    pb = to_world(np.array([[xp, zp]]), S0 + 1, z0)[0]
-    holes = cyl_between(rod_point(S0 - P.SPAR_SOCKET_LEN, z0), rod_point(S0 + 1, z0), r_h, 24) \
-        + cyl_between(pa, pb, P.PIN_D / 2 + P.ROD_FIT, 16)
+    holes = slab_local(twist2d(joiner_hole_rect(), S0), S0 - P.SPAR_SOCKET_LEN, S0 + 1.0, z0)
     holes = holes + holes.mirror([0, 1, 0])
     half = half.trim_by_plane([0, 1, 0], 0.0)
     wc = half + half.mirror([0, 1, 0])
-    # 中央キール: 翼板の下に薄いウェブ(前縁〜後縁)、ねじ 2 本の位置だけ胴体下面まで届く柱
+    # 中央キール: 翼板の下(前縁〜後縁)から翼板の上の胴体下面まで通る縦の板
     x_le0, c0 = geom.wing_planform(0.0, P)
     sec = wing_section(0.0, z0, P.CENTER_T)
     zmin = sec[:, 2].min()
     keel_bot = zmin - 1.0
-    web = box(x_le0 + 1.0, x_le0 + c0 - 1.0, -P.KEEL_W / 2, P.KEEL_W / 2, keel_bot, -6.0)
-    web = web ^ wing_center_envelope(z0, keel_bot)
-    wc += web
-    for sx in D['SCREW_X']:
-        wc += cyl_between((sx, 0, keel_bot), (sx, 0, -6.0), P.SCREW_PAD_D / 2, 32)
-    # 胴体形状で削る(側壁・キールの上面が胴体下面に沿う)
-    wc -= fus_outer(P.FIT * 0.5)
+    xa = x_le0 + 1.0
+    z_le = float(sec[np.argmin(np.abs(sec[:, 0] - xa)), 2])          # 前縁付近の翼板の高さ
+    web_sec = CS([_ccw([[xa + K_CH * (z_le - keel_bot), keel_bot], [x_le0 + c0 - 1.0, keel_bot],
+                            [x_le0 + c0 - 1.0, -6.0], [xa, -6.0], [xa, z_le]])])
+    wc += web_sec.extrude(P.KEEL_W).transform([[1, 0, 0, 0], [0, 0, 1, -P.KEEL_W / 2], [0, 1, 0, 0]])
+    # 前縁のフェアリング: 翼板の前縁から前上がりに K_CH の斜面で胴体下面へ。後ろは前縁から CENTER_LE_FAIR まで
+    zl = float(sec[np.argmin(sec[:, 0]), 2])                          # 前縁の高さ
+    x0 = float(sec[:, 0].min()) - 0.3                                 # 前縁の丸めの先まで覆う
+    x1 = x_le0 + P.CENTER_LE_FAIR
+    near = sec[np.abs(sec[:, 0] - x1) < 1.0]
+    z1 = float(near[:, 2].max())                                    # x1 での翼板上面
+    ztop = -6.0
+    fair = CS([_ccw([[x0, zl], [x1, z1], [x1, ztop], [x0 - K_CH * (ztop - zl), ztop]])])
+    # 右半分を作り、主翼の付け根面(上反角で傾いた面)より内側だけ残して左右に写す
+    fh = fair.extrude(S0 + 2).transform([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0]])
+    fh = fh.trim_by_plane((-s_dir()).tolist(), -(S0 + Z0_SHIFT()))
+    wc += fh + fh.mirror([0, 1, 0])
+    # 胴体の中(ゴム室)を削り、胴体より上へ出る側壁を落とす。外皮の中に残った分で胴体と一体になる
+    xs = xs_between(x_le0 - 15, x_le0 + c0 + 3, 1.0)
+    wc -= fus_loft(xs, lambda x: -P.FUS_T_FRONT)
+    wc = wc ^ box(x_le0 - 30, x_le0 + c0 + 5, -40, 40, -40, -2.0)
     wc -= holes
-    for sx in D['SCREW_X']:
-        wc -= cyl_between((sx, 0, -40), (sx, 0, -5), P.SCREW_CLEAR_D / 2, 20)
     return wc, keel_bot
 
 
 # =====================================================================
 #  尾翼
 # =====================================================================
-def ht_screw_keel_z():
-    """取付角を付けた状態での、調整ねじ位置のキール下面の z"""
-    keel_bot = ht_levels()[0]
-    R = np.array(ht_frame())
-    return float((R[:, :3] @ np.array([P.HT_SCREW_X, 0, keel_bot]) + R[:, 3])[2])
-
-
-def ht_screw_seat_z():
-    """調整ねじの頭が当たる座面の z(ねじ込みが HT_SCREW_ENGAGE になる高さ)"""
-    return ht_screw_keel_z() + P.HT_SCREW_ENGAGE - P.HT_SCREW_LEN
-
-
 def ht_pivot_z():
+    """取付角の回転中心(x = HT_PIVOT_X、翼板の厚みの中央)の z"""
     hx = D['HT_PIVOT_X']
-    return fus_dims(hx)[1] + P.HT_SPRING_GAP + 1.6
+    return fus_dims(hx)[1] + P.HT_PLATE_H + P.HT_T / 2
 
 
 def ht_frame():
-    """尾翼(水平・垂直)の局所 → 組立: ピボット軸まわりに取付角だけ回す"""
+    """尾翼(水平・垂直)の局所 → 組立: 回転中心まわりに取付角だけ回す"""
     hx, zp = D['HT_PIVOT_X'], ht_pivot_z()
     R = geom.rot_matrix('y', P.HT_INCIDENCE_DEG)
     t = np.array([hx, 0, zp]) - R @ np.array([hx, 0, zp])
@@ -596,15 +639,19 @@ def ht_frame():
 
 
 def ht_levels():
-    zp = ht_pivot_z()
-    keel_bot = zp - 1.6
-    plate_bot = keel_bot + P.HT_KEEL_H
-    return keel_bot, plate_bot, plate_bot + P.HT_T / 2, plate_bot + P.HT_T
+    """局所座標での (翼板下面, 翼板中央, 翼板上面 = 垂直尾翼の付け根) の z"""
+    plate_bot = ht_pivot_z() - P.HT_T / 2
+    return plate_bot, plate_bot + P.HT_T / 2, plate_bot + P.HT_T
 
 
-def h_tail():
-    hx, zp = D['HT_PIVOT_X'], ht_pivot_z()
-    keel_bot, plate_bot, mid, top = ht_levels()
+def xz_prism(poly, y0, y1):
+    """XZ 面の多角形を Y ∈ [y0, y1] に押し出す"""
+    return CS([_ccw(poly)]).extrude(y1 - y0).transform([[1, 0, 0, 0], [0, 0, 1, y0], [0, 1, 0, 0]])
+
+
+def h_tail_local():
+    """水平尾翼(取付角を付ける前の局所座標)。平板 + 下面のスパン方向補強リブ"""
+    plate_bot, mid, top = ht_levels()
     half = P.HT_SPAN / 2
     us = np.linspace(-1, 1, 81)
     etas = np.sign(us) * np.sin(np.abs(us) * math.pi / 2) * 0.9997
@@ -614,32 +661,164 @@ def h_tail():
         p = plate_section(c, P.HT_T, 0.0, 0.5, n_side=12, n_cap=4)
         rings.append(np.column_stack([p[:, 0] + x_le, np.full(len(p), e * half), p[:, 1] + mid]))
     ht = loft(rings)
+    # 尾端を下にして刷るので、補強リブの後ろ側(造形の下側)の面は K_CH の斜面にする
     x_ref = P.HT_LE_X + P.HT_REF_FRAC * P.HT_ROOT_CHORD
-    ht += box(x_ref - P.HT_STIFF_W / 2, x_ref + P.HT_STIFF_W / 2, -0.85 * half, 0.85 * half,
-              plate_bot - P.HT_STIFF_DEPTH, mid)
-    le0, c0 = geom.ht_planform(0.0, P)
-    ht += box(le0 + 1.5, le0 + c0 - 1.5, -P.HT_KEEL_W / 2, P.HT_KEEL_W / 2, keel_bot, mid)
-    ht -= cyl_between((hx, -10, zp), (hx, 10, zp), P.HT_PIVOT_D / 2 + P.ROD_FIT, 20)
-    ht -= cyl_between((P.HT_SCREW_X, 0, keel_bot - 1), (P.HT_SCREW_X, 0, keel_bot + 3.9), P.SCREW_PILOT_D / 2, 16)
-    t0, t1, dep = P.VT_TONGUE
-    ht -= box(t0 - P.FIT, t1 + P.FIT, -P.VT_T / 2 - P.FIT, P.VT_T / 2 + P.FIT, top - dep - P.FIT, top + 1)
-    return ht.transform(ht_frame())
+    xa, xb, zb = x_ref - P.HT_STIFF_W / 2, x_ref + P.HT_STIFF_W / 2, plate_bot - P.HT_STIFF_DEPTH
+    ht += xz_prism([[xa, zb], [xb, zb], [xb + K_CH * (mid - zb), mid], [xa, mid]], -0.85 * half, 0.85 * half)
+    return ht
 
 
-def v_tail():
-    _, _, _, zr = ht_levels()
+def v_tail_local():
+    _, _, zr = ht_levels()
     R0, R1, T0, T1, H = P.VT_ROOT_X0, P.VT_ROOT_X1, P.VT_TIP_X0, P.VT_TIP_X1, P.VT_HEIGHT
-    outline = CS([np.array([[R0, zr], [R1, zr], [T1, zr + H], [T0, zr + H]])])
+    outline = CS([np.array([[R0, zr - 0.1], [R1, zr - 0.1], [T1, zr + H], [T0, zr + H]])])
     rnd = outline.offset(-P.VT_TIP_R, m3d.JoinType.Round, 2.0, 48).offset(P.VT_TIP_R, m3d.JoinType.Round, 2.0, 48)
     # 丸めるのは上端の 2 隅だけ(付け根側の鋭角は元の形を残す)
     zc = zr + H - 1.6 * P.VT_TIP_R
     low = outline ^ CS([np.array([[R0 - 5, zr - 1], [T1 + 5, zr - 1], [T1 + 5, zc], [R0 - 5, zc]])])
-    t0, t1, dep = P.VT_TONGUE
-    tongue = CS([np.array([[t0, zr - dep], [t1, zr - dep], [t1, zr + 0.5], [t0, zr + 0.5]])])
-    sh = rnd + low + tongue
+    sh = rnd + low
     vt = sh.extrude(P.VT_T).transform([[1, 0, 0, 0], [0, 0, 1, -P.VT_T / 2], [0, 1, 0, 0]])
-    vt += box(R0 + 1.5, R1 - 1.5, -P.VT_ROOT_W / 2, P.VT_ROOT_W / 2, zr, zr + P.VT_ROOT_H)
-    return vt.transform(ht_frame())
+    # 付け根の左右のすみ肉。垂直尾翼の外形の中に収め、後ろ端(造形の下側)は K_CH の斜面で 0 まで下げる
+    h = P.VT_T / 2
+    right = [[h + e, zr + z] for e, z in P.VT_FILLET]
+    prof = [[-y, z] for y, z in right[::-1]] + right
+    prof = [[prof[0][0], zr - 0.1]] + prof + [[prof[-1][0], zr - 0.1]]
+    fil = yz_prism(prof, R0 - 1, R1 + 1)
+    hmax = P.VT_FILLET[-1][1]
+    x_end = R1 - 0.3
+    cut = xz_prism([[R0 - 5, zr - 1], [x_end + K_CH * 1, zr - 1], [x_end - K_CH * hmax, zr + hmax],
+                    [x_end - K_CH * hmax, zr + hmax + 1], [R0 - 5, zr + hmax + 1]], -5, 5)
+    inside = (rnd + low).offset(-0.3, m3d.JoinType.Round).extrude(10).transform(
+        [[1, 0, 0, 0], [0, 0, 1, -5], [0, 1, 0, 0]])
+    vt += fil ^ cut ^ inside
+    # 左右の縦リブ(翼弦比 VT_RIBS[0] の線に沿って上へ細くなる)。後ろ側(造形の下側)は K_CH の斜面
+    frac, w, d0, hr = P.VT_RIBS
+
+    def sec(hh, d, sgn):
+        x_le = R0 + (T0 - R0) * hh / H
+        c = (R1 - R0) + ((T1 - T0) - (R1 - R0)) * hh / H
+        x0 = x_le + frac * c - w / 2
+        z = zr + hh
+        return [(x0, sgn * (h - 0.1), z), (x0 + w + K_CH * d, sgn * (h - 0.1), z),
+                (x0 + w, sgn * (h + d), z), (x0, sgn * (h + d), z)]
+    for sgn in (-1, 1):
+        pts = sec(-0.1, d0, sgn) + sec(hr, 0.02, sgn)
+        vt += m3d.Manifold.hull_points([list(map(float, q)) for q in pts])
+    return vt
+
+
+def yz_prism(poly, x0, x1):
+    """YZ 面の多角形を X ∈ [x0, x1] に押し出す"""
+    return CS([_ccw(poly)]).extrude(x1 - x0).transform([[0, 0, 1, x0], [1, 0, 0, 0], [0, 1, 0, 0]])
+
+
+def ht_gusset_local():
+    """水平尾翼の付け根の下面の当て板: 背びれの横で厚さ HT_GUSSET[1]、外へ向かって 0 まで薄くなるくさび。
+    翼弦方向は翼の外形の 0.3 mm 内側まで、後ろ端(造形の下側)は K_CH の斜面で 0 まで薄くする"""
+    plate_bot, mid, top = ht_levels()
+    yd, hd = P.HT_GUSSET
+    w = P.HT_KEEL_W / 2
+    g = yz_prism([[-yd, plate_bot + 0.05], [-w, plate_bot - hd], [w, plate_bot - hd], [yd, plate_bot + 0.05]],
+                 P.HT_LE_X - 5, P.HT_LE_X + P.HT_ROOT_CHORD + 5)
+    half = P.HT_SPAN / 2
+    ys = np.linspace(0, (yd + 1) / half, 12)
+    pf = [geom.ht_planform(e, P) for e in ys]
+    le = [[x + 0.3, e * half] for (x, c), e in zip(pf, ys)]
+    te = [[x + c - 0.3, e * half] for (x, c), e in zip(pf, ys)]
+    outline = le[::-1] + [[x, -y] for x, y in le[1:]] + [[x, -y] for x, y in te[::-1][:-1]] + te
+    plan = CS([_ccw(outline)]).extrude(20).translate([0, 0, plate_bot - 10])
+    x_t = min(p[0] for p in te)
+    cut = xz_prism([[P.HT_LE_X - 6, plate_bot - hd - 1], [x_t - K_CH * (hd + 1), plate_bot - hd - 1],
+                    [x_t, plate_bot], [x_t, top + 1], [P.HT_LE_X - 6, top + 1]], -yd - 1, yd + 1)
+    return g ^ plan ^ cut
+
+
+def tail_keel_local():
+    """背びれ(キール): 胴体上面から翼板・垂直尾翼の付け根までの縦の板(幅 HT_KEEL_W)。
+    前縁は垂直尾翼の前縁の線を胴体まで延ばす。後縁は翼板の後縁の手前から前下がりの K_CH の斜面
+    (尾端を下にして刷るとき、下を向く面を鉛直から 40° 以内に)。下端は胴体の外皮の中まで"""
+    plate_bot, mid, top = ht_levels()
+    le0, c0 = geom.ht_planform(0.0, P)
+    xb = le0 + c0 - 1.5
+    hx = D['HT_PIVOT_X']
+    z_low = min(fus_dims(x)[1] for x in np.linspace(P.VT_ROOT_X0 - 10, xb, 30)) - 2.0
+    k_le = (P.VT_TIP_X0 - P.VT_ROOT_X0) / P.VT_HEIGHT          # 垂直尾翼の前縁の傾き dx/dz
+    poly = [[P.VT_ROOT_X0 - k_le * (top - z_low), z_low], [xb - K_CH * (mid - z_low), z_low],
+            [xb, mid], [xb, top - 0.05], [P.VT_ROOT_X0, top - 0.05]]
+    return xz_prism(poly, -P.HT_KEEL_W / 2, P.HT_KEEL_W / 2)
+
+
+def tail_unit():
+    """水平尾翼 + 垂直尾翼 + 背びれ(組立座標)。後部胴体と一体で刷る"""
+    return (h_tail_local() + v_tail_local() + tail_keel_local() + ht_gusset_local()
+            + ht_root_ribs_local()).transform(ht_frame())
+
+
+def ht_root_ribs_local():
+    """水平尾翼の下面のスパン方向リブ(付け根で深く、外へ向かって浅くなる)。後ろ側(造形の下側)は K_CH の斜面"""
+    plate_bot, mid, top = ht_levels()
+    half = P.HT_SPAN / 2
+    w = P.HT_STIFF_W
+    out = None
+    for frac, d0, d1, ye in P.HT_ROOT_RIBS:
+        def sec(y, d):
+            x_le, c = geom.ht_planform(abs(y) / half, P)
+            x0 = x_le + frac * c - w / 2
+            zb = plate_bot - d
+            return [(x0, y, mid), (x0 + w + K_CH * (mid - zb), y, mid), (x0 + w, y, zb), (x0, y, zb)]
+        for sgn in (-1, 1):
+            pts = sec(0.0, d0) + sec(sgn * ye, max(d1, 0.02))
+            hull = m3d.Manifold.hull_points([list(map(float, q)) for q in pts])
+            out = hull if out is None else out + hull
+    return out
+
+
+def tail_keel_span():
+    """背びれが胴体上面と交わる前後端の x(組立座標。取付角の回転 1.4° は小さいので無視)"""
+    plate_bot, mid, top = ht_levels()
+    le0, c0 = geom.ht_planform(0.0, P)
+    xb = le0 + c0 - 1.5
+    k_le = (P.VT_TIP_X0 - P.VT_ROOT_X0) / P.VT_HEIGHT
+    xs = np.linspace(170, 228, 2321)
+    zt = np.array([fus_dims(x)[1] for x in xs])
+    front = xs[np.argmin(np.abs(xs - (P.VT_ROOT_X0 - k_le * (top - zt))))]
+    rear = xs[np.argmin(np.abs(xs - (xb - K_CH * (mid - zt))))]
+    return float(front), float(rear)
+
+
+def tail_base_fillet():
+    """背びれと胴体上面のすみ肉(組立座標)。各 x で胴体上面の高さに置いた台形断面を、隣どうし hull でつなぐ。
+    前後端は高さを 0 まで下げる(後ろ端は造形の下側なので斜面を鉛直から 40° 以内に)"""
+    x0, x1 = tail_keel_span()
+    f = P.TAIL_BASE_FILLET
+    w = P.HT_KEEL_W / 2
+    L = K_CH * f + 0.5
+    xs = np.linspace(x0, x1, max(8, int((x1 - x0) / 1.5)))
+    secs = []
+    for x in xs:
+        s_ = min(1.0, (x - x0) / L, (x1 - x) / L)
+        fe = max(f * s_, 0.05)
+        zs = fus_surface_z(x, w + fe, top=True) - 0.4
+        zt = fus_dims(x)[1] + fe
+        pts = [(x, -w - fe, zs), (x, w + fe, zs), (x, w, zt), (x, -w, zt)]
+        secs.append(pts)
+    out = None
+    for a, b in zip(secs[:-1], secs[1:]):
+        seg = m3d.Manifold.hull_points([list(map(float, p)) for p in a + b])
+        out = seg if out is None else out + seg
+    return out
+
+
+def tail_skin_doubler():
+    """背びれの下の胴体上面を内側から厚くする帯(組立座標)。背びれの後ろ端の先(x = 224)まで。
+    後ろ端(造形の下側)は厚みを K_CH の斜面で 0 まで減らす(尾端は細く、内側へ厚くできない)"""
+    x0, t, hw = P.TAIL_SKIN_DOUBLER
+    x1 = 224.0
+    L = K_CH * t + 0.3
+    xs = xs_between(x0, x1, 1.0)
+    band = fus_loft(xs, lambda x: -P.FUS_T_REAR + 0.05) - fus_loft(
+        xs_between(x0 - 1, x1 + 1, 0.5), lambda x: -P.FUS_T_REAR - t * min(1.0, max(0.02, (x1 - x) / L)))
+    return band ^ box(x0, x1, -hw, hw, P.MOTOR_PEG_Z + 4.8, 40)
 
 
 # =====================================================================
@@ -691,9 +870,34 @@ def propeller():
     rr = P.RUBBER_BORE_D / 2
     pr -= cyl_between((x_bot + 1, 0, 0), (xf - 1, 0, 0), rr, 64)
     pr -= cyl_between((x_bot - P.PROP_HUB_FLOOR, 0, 0), (xf - 1, 0, 0), rr + 0.3, 64)
-    x_pin = -D['PIN_S'] + D['PROP_S']
-    pr -= cyl_between((x_pin, -HR - 1, 0), (x_pin, HR + 1, 0), P.PROP_PIN_D / 2 + P.ROD_FIT, 24)
+    # ゴム掛けバーを前から落とし込む U 字の溝(左右 ±Y、ハブ前部の壁を貫通)。底はバーの断面に合わせて半円
+    pr -= bar_section(xf - 1.0, xf + 0.2 + P.PROP_BAR_H, P.PROP_BAR_CLR, HR + 1)
     return pr.transform(prop_frame())
+
+
+def bar_section(x_front, x_back, grow, half_len):
+    """プロペラ基準座標で Y 方向に伸びる長円柱(断面: x_front〜x_back、幅 PROP_BAR_W、前後端が半円)。
+    grow だけ太らせる(溝用)"""
+    rw = P.PROP_BAR_W / 2 + grow
+    xa, xb = x_front + P.PROP_BAR_W / 2, x_back - P.PROP_BAR_W / 2
+    m = box(xa, xb, -half_len, half_len, -rw, rw)
+    for xc in (xa, xb):
+        m += cyl_between((xc, -half_len, 0), (xc, half_len, 0), rw, 40)
+    return m
+
+
+def rubber_bar():
+    """ゴム掛けバー(PLA)。ゴムの張力でハブ前部の溝の底に押し付けられた位置(組立状態)"""
+    HL = P.PROP_HUB_L
+    xf = -HL / 2 - P.PROP_HUB_SPIGOT
+    x0 = xf + 0.2 + P.PROP_BAR_CLR
+    return bar_section(x0, x0 + P.PROP_BAR_H, 0.0, bar_len() / 2).transform(prop_frame())
+
+
+def bar_len():
+    """バーの長さ: 断面の角までハブ前部の外周(スピナーのスカートの内側)より 0.1 mm 内側に収める"""
+    r_sp = P.PROP_HUB_D / 2 - P.PROP_SPINNER_T - P.FIT
+    return 2 * math.sqrt((r_sp - 0.1) ** 2 - (P.PROP_BAR_W / 2) ** 2)
 
 
 def spinner():
@@ -715,47 +919,8 @@ def spinner():
 #  市販品・異素材(表示・干渉確認用)
 # =====================================================================
 def hardware():
-    z0 = _z0()
-    hw = {}
-    # ゴム掛けピン(プロペラのハブ前部を横切る)
-    pin_l = aero.prop_pin_len()
-    xp = -D['PIN_S'] + D['PROP_S']
-    hw['prop_pin'] = cyl_between((xp, -pin_l / 2, 0), (xp, pin_l / 2, 0), P.PROP_PIN_D / 2, 16).transform(prop_frame())
-    # 主桁ロッド・位置決めピン(左右)
-    s_rod_end = S0 + (P.SPAR_ROD_LEN - P.SPAR_SOCKET_LEN)
-    xp, zp = twist2d(np.array([pin_point(S0)]), S0)[0]
-    for side, mir in (('right', False), ('left', True)):
-        rod = cyl_between(rod_point(S0 - P.SPAR_SOCKET_LEN + 0.3, z0), rod_point(s_rod_end - 0.3, z0),
-                          P.SPAR_ROD_D / 2, 16)
-        pa = to_world(np.array([[xp, zp]]), S0 - P.PIN_LEN / 2, z0)[0]
-        pb = to_world(np.array([[xp, zp]]), S0 + P.PIN_LEN / 2, z0)[0]
-        pin = cyl_between(pa, pb, P.PIN_D / 2, 12)
-        if mir:
-            rod, pin = rod.mirror([0, 1, 0]), pin.mirror([0, 1, 0])
-        hw[f'spar_rod_{side}'] = rod
-        hw[f'wing_pin_{side}'] = pin
-    a_p, px, pz = P.MOTOR_PEG_LEN / 2, P.MOTOR_PEG_X, P.MOTOR_PEG_Z
-    hw['motor_peg'] = cyl_between((px, -a_p, pz), (px, a_p, pz), P.MOTOR_PEG_D / 2, 16)
-    hx, zpv = D['HT_PIVOT_X'], ht_pivot_z()
-    yl = P.HT_KEEL_W / 2 + P.FIT + P.LUG_T + 0.8
-    hw['ht_pivot_pin'] = cyl_between((hx, -yl, zpv), (hx, yl, zpv), P.HT_PIVOT_D / 2, 12)
-    # ねじ(主翼 2 本: 頭はキール下面、HT 1 本: 頭は胴体下面)
-    _, keel_bot = None, None
-    for i, sx in enumerate(D['SCREW_X']):
-        zb = fus_dims(sx)[2]
-        kb = WC_KEEL_BOT
-        hw[f'wing_screw_{i + 1}'] = cyl_between((sx, 0, kb - 1.4), (sx, 0, kb), 1.9, 16) \
-            + cyl_between((sx, 0, kb), (sx, 0, kb + P.WING_SCREW_LEN), P.SCREW_D / 2 - 0.25, 12)
-    sx = P.HT_SCREW_X
-    zb = fus_dims(sx)[2]
-    zs = ht_screw_seat_z()
-    hw['ht_screw'] = cyl_between((sx, 0, zs - 1.4), (sx, 0, zs), 1.9, 16) \
-        + cyl_between((sx, 0, zs), (sx, 0, zs + P.HT_SCREW_LEN), P.SCREW_D / 2 - 0.25, 12)
-    zt = fus_dims(sx)[1]
-    kz = ht_screw_keel_z()
-    hw['ht_spring_tube'] = cyl_between((sx, 0, zt + 0.05), (sx, 0, kz - 0.05), 1.5, 16) \
-        - cyl_between((sx, 0, zt - 1), (sx, 0, kz + 1), 0.9, 12)
-    return hw
+    """市販品の形状(表示・干渉確認用)。主翼中央部を前部胴体と一体にしてねじをやめたので、今は無い"""
+    return {}
 
 
 def motor_envelope():
@@ -785,16 +950,17 @@ def build_all():
     wc, WC_KEEL_BOT = wing_center()
     wr = wing_half_right()
     parts = {
-        'fuselage_front': front,
+        'fuselage_front': front + wc,
         'fuselage_rear': rear,
         'nose_plug': nose_plug(),
         'hatch': hatch(),
-        'wing_center': wc,
         'wing_right': wr,
         'wing_left': wr.mirror([0, 1, 0]),
-        'h_tail': h_tail(),
-        'v_tail': v_tail(),
         'propeller': propeller(),
         'spinner': spinner(),
+        'rubber_bar': rubber_bar(),
+        'motor_peg': motor_peg(),
+        'wing_joiner_right': joiner_body('right'),
+        'wing_joiner_left': joiner_body('left'),
     }
     return parts, hardware()
