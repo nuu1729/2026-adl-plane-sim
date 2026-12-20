@@ -40,13 +40,12 @@ STL = os.path.join(HERE, 'stl')
 # ---------------------------------------------------------------------
 EXPLODE = {
     'spinner': (-70, 0, 0), 'propeller': (-50, 0, 0), 'nose_plug': (-28, 0, 0),
-    'prop_pin': (-60, 0, 0),
+    'rubber_bar': (-60, 0, 0),
     'fuselage_front': (0, 0, 0), 'fuselage_rear': (40, 0, 0),
     'hatch': (40, 0, -30), 'motor_peg': (40, 0, -45),
     'wing_center': (0, 0, -40), 'wing_screw_1': (0, 0, -60), 'wing_screw_2': (0, 0, -60),
     'wing_right': (0, 35, -40), 'wing_left': (0, -35, -40),
-    'spar_rod_right': (0, 20, -40), 'spar_rod_left': (0, -20, -40),
-    'wing_pin_right': (0, 20, -40), 'wing_pin_left': (0, -20, -40),
+    'wing_joiner_right': (0, 20, -40), 'wing_joiner_left': (0, -20, -40),
     'h_tail': (40, 0, 22), 'v_tail': (40, 0, 45), 'ht_pivot_pin': (40, 25, 10),
     'ht_screw': (40, 0, -30), 'ht_spring_tube': (40, 0, 8),
 }
@@ -61,20 +60,82 @@ def _R(*seq):
     return M
 
 
+def _le_down(alpha_deg=0.0, left=False):
+    """主翼・ジョイナー用: 翼弦方向(+X)を上、スパン方向を造形の X、翼面の法線を造形の Y に。
+    alpha_deg だけ翼面内で回して、後退した前縁を床と平行にする。左は右の鏡像の姿勢"""
+    G = PT.D['GAMMA']
+    e_x, e_s = np.array([1.0, 0, 0]), np.array([0, math.cos(G), math.sin(G)])
+    a = math.radians(alpha_deg)
+    zp = math.cos(a) * e_x - math.sin(a) * e_s
+    xp = math.sin(a) * e_x + math.cos(a) * e_s
+    R = np.array([xp, np.cross(zp, xp), zp])
+    if left:
+        M = np.diag([1.0, -1.0, 1.0])
+        R = M @ R @ M
+    return R
+
+
+def wing_le_slope_deg():
+    """主翼の前縁(直線部)の後退角(翼面内)"""
+    s1, s2 = PT.S0, P.WING_ETA_TIP * PT.S_TIP
+    x1 = geom.wing_planform(s1 / PT.S_TIP, P)[0]
+    x2 = geom.wing_planform(s2 / PT.S_TIP, P)[0]
+    return math.degrees(math.atan2(x2 - x1, s2 - s1))
+
+
 PRINT = {
-    'fuselage_front': (_R(('y', -90)), '機首を下(分割面を上)に立てる。機首の縁とねじボスの下側にサポート。床から 5 mm 浮かせる'),
-    'fuselage_rear': (_R(('y', 90)), '尾端を下(差込スリーブを上)に立てる。尾端・ピボット耳の下側にサポート'),
-    'nose_plug': (_R(('y', 90)), 'カウル前面を上、差込部を下。差込部の縁にサポート(前面は無傷で残る)'),
-    'hatch': (np.eye(3), '外皮を下・フランジを上。外皮の外側に細いサポート'),
-    'wing_center': (_R(('y', -90)), '前縁を下に立てる(翼弦が縦)。ロッド・ピン穴は横向きになるので造形後にドリルでさらう'),
-    'wing_right': (_R(('x', 45)), '付け根を下・翼端を上に 45° 傾け、下面(リブ側)にサポート。上面は無傷'),
-    'wing_left': (_R(('x', -45)), '同上(左右対称)'),
-    'h_tail': (_R(('y', -90)), '前縁を下に立てる(翼弦が縦)。キール側面にサポート'),
-    'v_tail': (_R(('y', -90)), '前縁を下に立てる。差込舌は横向きで精度が出る'),
+    'fuselage_front': (_R(('y', -90)), '機首を下(分割面を上)に立てる。外皮は線 1 本の縦の壁'),
+    'fuselage_rear': (_R(('y', 90)), '尾端を下(差込スリーブを上)に立てる。外皮は線 1 本の縦の壁'),
+    'nose_plug': (_R(('y', 90)), 'カウル前面を上、差込部を下。ボスの後端(差込部の内側に浮く)にだけサポート'),
+    'hatch': (_R(('y', 90)), '後端を下にして立てる(外皮・フランジとも縦の壁になる)'),
+    'wing_center': (_R(('y', -90)), '前縁を下に立てる(翼弦が縦)。ジョイナーの角穴・ねじ穴は横向き'),
+    'wing_right': (_le_down(wing_le_slope_deg()), '前縁を下に立てる(翼弦が縦、翼板は線 1 本の縦の壁)。前縁の直線部が床に沿うよう翼面内で回してある。ブリム 5 mm'),
+    'wing_left': (_le_down(wing_le_slope_deg(), left=True), '同上(左右対称)'),
+    'h_tail': (_R(('y', -P.HT_INCIDENCE_DEG), ('x', 180)), '上面を下にして平置き(平板なので床に密着。キール・補強リブが上に立つ)。積層 0.15 で翼板 3 層'),
+    'v_tail': (_R(('x', 90)), '左側面(補強帯のない平らな面)を下にして平置き。積層 0.15 で板 3 層'),
     'propeller': (_R(('z', 90), ('y', 150)), 'プロペラ面を立てる(軸が水平)。1 枚を真下に向け、その翼端と上 2 枚の下側の縁にサポート'),
-    'spinner': (_R(('y', 90)), '先端を上、スカートを下。スカートの縁にサポート(内部の樹脂が抜ける)'),
+    'spinner': (_R(('y', 90)), '先端を上、スカートを下'),
+    'rubber_bar': (PT.R_T.T, '平らな面を下に寝かせる(押出がバーの長さ方向に並び、曲げに強い)'),
+    'motor_peg': (_R(('x', -90)), '頭を下にして立てる'),
+    'wing_joiner_right': (_le_down(), '寝かせて刷る(押出が長さ方向に並び、曲げに強い)。2 本とも同じ形'),
+    'wing_joiner_left': (_le_down(left=True), '同上'),
+    'ht_pivot_pin': (_R(('x', 90)), '頭を下にして立てる'),
 }
-SUPPORT_LIFT = 5.0
+SUPPORT_LIFT = 0.0
+
+
+SUPPORT_NOTE = {
+    'nose_plug': 'ボスの後端と前面板の下(差込部の内側)。サポートが要る',
+    'propeller': '羽根の下側の縁。サポートが要る',
+    'wing_right': 'ジョイナーの角穴の天井(幅 3.3 のブリッジ)と楕円翼端の前縁。サポート不要〜翼端だけ',
+    'wing_left': '同上',
+    'wing_center': 'ジョイナーの角穴の天井(ブリッジ)',
+    'fuselage_rear': '差込スリーブの付け根の内側の段(0.4 mm)',
+    'h_tail': 'ピボット穴の天井(ブリッジ)',
+}
+
+
+def fdm_metrics(pm, line_w, lh=0.2):
+    """造形向きのソリッドについて (細すぎて描けない面積の割合, 下向きの面積 >45°, うち >70°)"""
+    import manifold3d as m3d
+    bb = pm.bounding_box()
+    tot = lost = 0.0
+    for z in np.arange(bb[2] + lh / 2, bb[5], lh):
+        cs = pm.slice(float(z))
+        a = cs.area()
+        if a <= 0:
+            continue
+        op = cs.offset(-line_w / 2, m3d.JoinType.Round).offset(line_w / 2, m3d.JoinType.Round)
+        tot += a
+        lost += max(a - op.area(), 0.0)
+    v, t = geom.mesh_arrays(pm)
+    a_, b_, c_ = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    n = np.cross(b_ - a_, c_ - a_)
+    A = np.linalg.norm(n, axis=1) / 2
+    nz = n[:, 2] / np.maximum(2 * A, 1e-12)
+    zc = (a_[:, 2] + b_[:, 2] + c_[:, 2]) / 3
+    up = zc > 0.3
+    return lost / max(tot, 1e-9), float(A[(nz < -0.7072) & up].sum()), float(A[(nz < -0.94) & up].sum())
 
 
 def print_pose(name, man):
@@ -96,31 +157,44 @@ def part_specs():
                            f'外皮 {P.FUS_T_FRONT}、ねじボス φ{P.SCREW_BOSS_D} x {P.SCREW_BOSS_H}(下穴 φ{P.SCREW_PILOT_D})'),
         'fuselage_rear': ('後部胴体。ゴム室後半・モーターペグ穴・ハッチ開口・尾翼ピボット耳・調整ねじ座ボス',
                           f'長さ {P.FUS_LEN - P.FUS_SPLIT_X:.0f} + 差込スリーブ {P.SLEEVE_LEN:.0f}',
-                          f'外皮 {P.FUS_T_REAR}、スリーブ {P.SLEEVE_T}、ペグ穴 φ{P.MOTOR_PEG_D + 2 * P.ROD_FIT:.2f}(パッド φ{P.MOTOR_PEG_PAD_D})'),
+                          f'外皮 {P.FUS_T_REAR}、スリーブ {P.SLEEVE_T}、ペグ穴 φ{P.MOTOR_PEG_D + 2 * P.FIT:.2f}(パッド φ{P.MOTOR_PEG_PAD_D})'),
         'nose_plug': ('カウル前面 + プロペラを受けるボス(ダウン {0}°・ライト {1}°、中をゴムが通る)+ おもり室。ゴムの出し入れ口のふた'.format(P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG),
                       f'φ{2 * 12.0:.0f} x 差込 {P.PLUG_SPIGOT_LEN:.0f}、ボス φ{D["PLUG_BOSS_D"]:g} x 前へ {P.PLUG_BOSS_FRONT:g}',
                       f'前面 {P.PLUG_FACE_T}、差込部 {P.PLUG_SPIGOT_T}、ボス肉厚 {P.PLUG_BOSS_WALL}(ゴム穴 φ{P.RUBBER_BORE_D:g})'),
         'hatch': ('後部胴体下面のハッチ。内側フランジをモーターペグが貫通して留める',
                   f'{P.HATCH_X1 - P.HATCH_X0:.0f} x {2 * P.HATCH_HALF_W:.0f}', f'外皮 {P.FUS_T_REAR}、フランジ {P.HATCH_FLANGE_T}'),
-        'wing_center': ('主翼中央部(接合部品)。左右主翼のロッド・ピン受け、M2 ねじ 2 本で胴体へ',
+        'wing_center': ('主翼中央部(接合部品)。左右のジョイナーの角穴、M2 ねじ 2 本で胴体へ',
                         f'翼幅 {2 * P.WING_ROOT_Y:.0f}、翼弦 {P.WING_ROOT_CHORD:.0f}',
-                        f'翼板 {P.CENTER_T}、側壁 {P.CENTER_WALL_T}、キール {P.KEEL_W}、ねじ柱 φ{P.SCREW_PAD_D}'),
-        'wing_right': ('右主翼(キャンバー薄板 + リブ + 主桁溝)。付け根から CFRP φ{0} を差し込む'.format(P.SPAR_ROD_D),
+                        f'翼板 {P.CENTER_T}、側壁 {P.CENTER_WALL_T}、キール {P.KEEL_W}、ねじ柱 φ{P.SCREW_PAD_D}、'
+                        f'ジョイナー穴 {P.JOINER_W + 2 * P.PIN_FIT:.1f} 角 x 深さ {P.SPAR_SOCKET_LEN:g}'),
+        'wing_right': ('右主翼(キャンバー薄板 + リブ + 一体の主桁)。付け根の角穴にジョイナーを差して wing_center へ',
                        f'翼幅 {150 - P.WING_ROOT_Y:.0f}(中心から 150)、付け根翼弦 {P.WING_ROOT_CHORD * (1 - (1 - P.WING_TAPER) * P.WING_ROOT_Y / 150 / P.WING_ETA_TIP):.1f}',
-                       f'翼板 {P.WING_T}、リブ {P.RIB_T} x 深さ {P.RIB_DEPTH}(間隔 {P.RIB_PITCH:.0f})、付け根リブ {P.ROOT_RIB_T}'),
+                       f'翼板 {P.WING_T}、リブ {P.RIB_T} x 深さ {P.RIB_DEPTH}(間隔 {P.RIB_PITCH:.0f})、付け根リブ {P.ROOT_RIB_T}、'
+                       f'主桁 深さ {P.SPAR_H_ROOT}→{P.SPAR_H_TIP} x 幅 {P.SPAR_W_ROOT}→{P.SPAR_W_TIP}、'
+                       f'ジョイナー穴 {P.JOINER_W + 2 * P.PIN_FIT:.1f} 角 x 深さ {P.JOINER_IN_WING:g}'),
         'wing_left': ('左主翼(右の鏡像)', '同上', '同上'),
         'h_tail': ('水平尾翼(平板 + 中央キール + 補強リブ)。ピボットピンと調整ねじで取付角を連続調整',
                    f'翼幅 {P.HT_SPAN:.0f}、中心翼弦 {P.HT_ROOT_CHORD:.0f}、取付角 {P.HT_INCIDENCE_DEG}°',
-                   f'翼板 {P.HT_T}、キール {P.HT_KEEL_W} x {P.HT_KEEL_H}、補強 {P.HT_STIFF_W} x {P.HT_STIFF_DEPTH}'),
+                   f'翼板 {P.HT_T}、キール {P.HT_KEEL_W} x {P.HT_KEEL_H}、補強 {P.HT_STIFF_W} x {P.HT_STIFF_DEPTH}、'
+                   f'ピボット穴 φ{P.HT_PIVOT_D + 2 * P.PIN_FIT:.1f}'),
         'v_tail': ('垂直尾翼(平板)。差込舌を水平尾翼キールのスロットへ', f'高さ {P.VT_HEIGHT:.0f}、付け根翼弦 {P.VT_ROOT_X1 - P.VT_ROOT_X0:.0f}',
                    f'板厚 {P.VT_T}、付け根補強 {P.VT_ROOT_W} x {P.VT_ROOT_H}'),
-        'propeller': (f'{P.PROP_BLADES} 枚プロペラ。ハブ後ろの穴をノーズのボスにかぶせて回す。ゴムはハブ前部のピンに掛ける',
+        'propeller': (f'{P.PROP_BLADES} 枚プロペラ。ハブ後ろの穴をノーズのボスにかぶせて回す。ハブ前部の左右の溝にゴム掛けバーを落とし込む',
                       f'直径 {P.PROP_D:.0f}、ピッチ {P.PROP_PITCH:.0f}、最大翼弦 {P.PROP_CHORD_MAX:g}',
                       f'羽根 {P.PROP_T_ROOT}→{P.PROP_T_TIP}、ハブ φ{P.PROP_HUB_D:g} x {P.PROP_HUB_L:g}'
                       f'(穴 φ{D["PLUG_BOSS_D"] + 2 * P.PROP_JOURNAL_CLR:g} x 深さ {P.PROP_SOCKET_DEPTH:g}、'
-                      f'ピン穴 φ{P.PROP_PIN_D + 2 * P.ROD_FIT:.2f})'),
-        'spinner': ('スピナー。ハブ前部にはめてゴム掛けピンの両端をふさぐ', f'φ{P.PROP_HUB_D:g} x {P.PROP_SPINNER_L:g}',
+                      f'バーの溝 幅 {P.PROP_BAR_W + 2 * P.PROP_BAR_CLR:.1f} x 深さ {P.PROP_BAR_H + 0.2:.1f})'),
+        'spinner': ('スピナー。ハブ前部にはめてゴム掛けバーを前からふさぐ', f'φ{P.PROP_HUB_D:g} x {P.PROP_SPINNER_L:g}',
                     f'殻 {P.PROP_SPINNER_T}'),
+        'rubber_bar': ('ゴム掛けバー。ゴムの輪をくぐらせてプロペラのハブ前部の溝に掛ける',
+                       f'長さ {PT.bar_len():.1f}、断面 {P.PROP_BAR_W:g} x {P.PROP_BAR_H:g}(前後端は半円)', '中実'),
+        'motor_peg': ('機尾のゴム掛けペグ。胴体の穴 → ハッチのフランジ → ゴムの輪 → 反対側 と通す。ハッチも留める',
+                      f'φ{P.MOTOR_PEG_D:g}、頭 φ{P.MOTOR_PEG_HEAD[0]:g} x {P.MOTOR_PEG_HEAD[1]:g}', '中実、先端 0.4 面取り'),
+        'wing_joiner_right': ('主翼ジョイナー(右)。主翼の桁の角穴と wing_center の角穴に差し、上反角と取付角を決める',
+                              f'{P.JOINER_W:g} x {P.JOINER_H:g} x 長さ {P.SPAR_SOCKET_LEN + P.JOINER_IN_WING - 0.6:.1f}', '中実、両端 0.4 面取り'),
+        'wing_joiner_left': ('主翼ジョイナー(左)。右と同じ形', '同上', '同上'),
+        'ht_pivot_pin': ('水平尾翼のピボットピン。胴体上面の耳 → キール → 反対側の耳 と通す',
+                         f'φ{P.HT_PIVOT_D:g}、頭 φ{P.HT_PIVOT_HEAD[0]:g} x {P.HT_PIVOT_HEAD[1]:g}', '中実、先端 0.3 面取り'),
     }
 
 
@@ -130,20 +204,15 @@ def bom():
     return [
         ('動力ゴム', f'事務用の輪ゴム 幅 {P.RUBBER_WIDTH:g} mm x 厚み 約 {P.RUBBER_THICK:g} mm',
          f'ひばり結びでつないで 1 本の輪にし、長さ {P.RUBBER_LOOP_LEN:.0f} mm(2 本どり)', '1 本 + 予備'),
-        ('ゴム掛けピン', f'CFRP 丸棒 φ{P.PROP_PIN_D:g}(竹ひごでも可)', f'長さ {aero.prop_pin_len():.1f} mm', '1 + 予備'),
         ('ハブの潤滑', 'シリコングリス(なければシリコーンオイル)', 'ボスの外周と先端に薄く塗る', '少量'),
-        ('主桁', f'CFRP 丸棒 φ{P.SPAR_ROD_D}', f'長さ {P.SPAR_ROD_LEN:.0f} mm', '2'),
-        ('位置決めピン', f'CFRP 丸棒 φ{P.PIN_D}', f'長さ {P.PIN_LEN:.0f} mm', '2'),
-        ('モーターペグ', f'CFRP 丸棒 φ{P.MOTOR_PEG_D}(竹ひご・アルミ管でも可)', f'長さ {P.MOTOR_PEG_LEN:.0f} mm', '1 + 予備'),
-        ('尾翼ピボットピン', f'CFRP 丸棒 φ{P.HT_PIVOT_D}', '長さ 7 mm', '1'),
         ('主翼固定ねじ', f'M2 x {P.WING_SCREW_LEN:.0f} ナイロンなべ小ねじ', 'キール下から胴体内のボスへ', '2'),
         ('尾翼調整ねじ', f'M2 x {P.HT_SCREW_LEN:.0f} ナイロンなべ小ねじ', '胴体下面の座ボスから水平尾翼キールへ', '1'),
         ('尾翼ばね', 'シリコンチューブ 内径 2 x 外径 3 mm', '長さ 3 mm に切る(組むと約 2.5 mm に縮む)', '1'),
         ('おもり', 'タングステンパテ or 鉛板', 'ノーズプラグのおもり室。量は aero_report.md', '約 1〜2 g'),
         ('トリムタブ', 'アルミ箔テープ or 0.1 mm アルミ板', '方向舵後縁に貼って曲げる(旋回調整)', '1'),
-        ('接着剤', '低粘度瞬間接着剤(CA)', '主桁・ピン・垂直尾翼の固定', '少量'),
+        ('接着剤', '瞬間接着剤(CA)', '垂直尾翼の固定。ジョイナーがゆるいときも', '少量'),
         ('M2 タップ(任意)', 'M2 x 0.4', '下穴 φ1.6 をねじ立て(ナイロンねじならセルフタップでも可)', '1'),
-        ('ドリル刃', 'φ1.0 / φ1.1 / φ1.6 / φ2.3', '造形後の穴さらい(ピン穴・ロッド穴・ペグ穴)', '各 1'),
+        ('ドリル刃・やすり', 'φ1.6 / φ2.3 / φ3.3、細い平やすり', '造形後の穴さらい(ねじ下穴・ピボット穴・ペグ穴、ジョイナーの角穴)', '各 1'),
         ('ゴム巻き器', '10:1 程度のワインダー', '引き伸ばし巻き用', '1'),
         ('ゴム式パチンコ', '輪ゴム or 模型用ゴム 1 本を棒の先に輪で掛ける', '射出速度の目安は aero_report.md', '1'),
     ]
@@ -151,7 +220,7 @@ def bom():
 
 def write_tables(mp):
     L = ['# 部品寸法表・市販部品表(build.py が自動生成)\n',
-         f'樹脂密度 {P.RESIN_DENSITY} g/cm³ で計算。寸法は mm。STL は stl/ に推奨造形向きで出力。\n',
+         f'PLA 密度 {P.MAT_DENSITY} g/cm³・中実で計算。寸法は mm。STL は stl/ に推奨造形向きで出力。\n',
          '## 造形部品\n',
          '| 部品 | 役割 | 主要寸法 | 肉厚・穴 | 質量 g | 外形(組立) X x Y x Z |',
          '|---|---|---|---|---|---|']
@@ -224,10 +293,13 @@ def motor_clearance(parts, hw):
 
 def min_gaps(parts, hw):
     """動く部品・はめあいの最小すきま(manifold の min_gap、探索範囲 3 mm)"""
-    pairs = [('propeller', 'nose_plug'), ('propeller', 'fuselage_front'), ('spinner', 'propeller'), ('spinner', 'prop_pin'),
+    pairs = [('propeller', 'nose_plug'), ('propeller', 'fuselage_front'), ('spinner', 'propeller'), ('spinner', 'rubber_bar'),
+             ('rubber_bar', 'propeller'), ('motor_peg', 'fuselage_rear'), ('motor_peg', 'hatch'),
              ('h_tail', 'fuselage_rear'), ('h_tail', 'v_tail'), ('wing_center', 'fuselage_front'),
              ('wing_right', 'wing_center'), ('wing_right', 'fuselage_front'), ('hatch', 'fuselage_rear'),
-             ('nose_plug', 'fuselage_front'), ('fuselage_rear', 'fuselage_front')]
+             ('nose_plug', 'fuselage_front'), ('fuselage_rear', 'fuselage_front'),
+             ('wing_joiner_right', 'wing_right'), ('wing_joiner_right', 'wing_center'),
+             ('ht_pivot_pin', 'fuselage_rear'), ('ht_pivot_pin', 'h_tail')]
     allp = dict(parts)
     allp.update(hw)
     return [(a, b, allp[a].min_gap(allp[b], 3.0)) for a, b in pairs]
@@ -333,7 +405,7 @@ def nose_variants(spec):
             v_fus = (plug ^ front).volume()
             name = f'nose_plug_d{d:g}_r{r:g}'
             geom.write_stl(os.path.join(STL, f'{name}.stl'), print_pose('nose_plug', plug))
-            rows.append((name, d, r, plug.volume() / 1000 * P.RESIN_DENSITY, g_face, g_fus, v_fus))
+            rows.append((name, d, r, plug.volume() / 1000 * P.MAT_DENSITY, g_face, g_fus, v_fus))
     finally:
         P.DOWN_THRUST_DEG, P.RIGHT_THRUST_DEG = base
         PT = importlib.reload(PT)
@@ -362,9 +434,9 @@ def main():
     only = [s for s in a.only.split(',') if s]
 
     # ---- 質量特性 ----
-    mp = {'units': 'mm, g', 'resin_density': P.RESIN_DENSITY, 'parts': {}}
+    mp = {'units': 'mm, g', 'density': P.MAT_DENSITY, 'parts': {}}
     for k, m in parts.items():
-        d = geom.mass_props(m, P.RESIN_DENSITY)
+        d = geom.mass_props(m, P.MAT_DENSITY)
         d['surface_mm2'] = m.surface_area()
         d['triangles'] = m.num_tri()
         d['bbox'] = list(m.bounding_box())
@@ -429,6 +501,15 @@ def main():
         fit = all(dims_l[i] <= P.PRINTER_XYZ[i] for i in range(3)) or \
             (dims_l[1] <= P.PRINTER_XYZ[0] and dims_l[0] <= P.PRINTER_XYZ[1] and dims_l[2] <= P.PRINTER_XYZ[2])
         L.append(f'| {k} | {dims[0]:.1f} x {dims[1]:.1f} x {dims[2]:.1f} | {"OK" if fit else "**はみ出し**"} | {PRINT[k][1]} |')
+    L.append('')
+    L.append(f'## 5. FDM の造形性(ノズル 0.4、推奨造形向き)\n')
+    L.append(f'- 細すぎる壁: 各層(0.2 mm ごと)の断面から、幅 {P.FDM_LINE - 0.05:.2f} mm の線で描けない部分の面積の割合')
+    L.append('- 下向きの面: 鉛直から 45° より寝ている下向きの面(床の上 0.3 mm より上)。穴の天井(ブリッジ)も含む\n')
+    L.append('| 部品 | 描けない割合 | 下向きの面 mm²(うち 70° 超) | 主な場所 |\n|---|---|---|---|')
+    for k, m in parts.items():
+        pm = print_pose(k, m)
+        lost, ov, ov70 = fdm_metrics(pm, P.FDM_LINE - 0.05)
+        L.append(f'| {k} | {100 * lost:.1f} % | {ov:.0f}({ov70:.0f}) | {SUPPORT_NOTE.get(k, "")} |')
     L.append('')
     txt = '\n'.join(L)
     with open(os.path.join(OUT, 'checks.md'), 'w', encoding='utf-8') as f:

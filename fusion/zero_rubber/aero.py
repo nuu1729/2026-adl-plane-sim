@@ -249,7 +249,7 @@ class Prop:
         t = P.PROP_T_ROOT + (P.PROP_T_TIP - P.PROP_T_ROOT) * (self.rr - 0.15) / 0.85
         vol = np.sum(self.c * 1000 * t * self.dr * 1000) * self.B * 0.8
         hub = math.pi * (P.PROP_HUB_D / 2) ** 2 * P.PROP_HUB_L * 0.45
-        return (vol + hub) / 1000 * P.RESIN_DENSITY
+        return (vol + hub) / 1000 * P.MAT_DENSITY
 
 
 # =====================================================================
@@ -297,6 +297,12 @@ class Rubber:
                 f'質量 {self.mass:.2f} g')
 
 
+def PT_fus_half_width(x):
+    """胴体の半幅 mm(params の断面表から。parts.py を読み込まずに済ませる)"""
+    st = np.array(P.FUS_STATIONS)
+    return float(geom.pchip(st[:, 0], st[:, 1])(x))
+
+
 def hub_contact_r():
     """ハブの穴の底とボス先端の当たり面の平均半径 mm(ゴム穴の縁から面取りの始まりまで)"""
     return (P.RUBBER_BORE_D / 2 + D['PLUG_BOSS_D'] / 2 - P.PLUG_BOSS_TIP_CH) / 2
@@ -305,23 +311,9 @@ def hub_contact_r():
 # =====================================================================
 #  重量・重心
 # =====================================================================
-def prop_pin_len():
-    """ゴム掛けピンの長さ(スピナーのスカートの内側に収まる)"""
-    return 2 * (P.PROP_HUB_D / 2 - P.PROP_SPINNER_T - P.FIT) - 0.3
-
-
 def hardware(rub):
     """市販部品・異素材(名前: 質量 g, x, z)"""
     hw = {}
-    rod_m = lambda d, L: math.pi * d * d / 4 * L * P.CARBON_DENSITY / 1000
-    # 主桁ロッドの重心(翼内 107 mm + 差込 11 mm)
-    s0 = D['S_ROOT']
-    xs = P.WING_LE_X + P.SPAR_FRAC * P.WING_ROOT_CHORD
-    hw['spar_rods (CFRP φ1.5 x2)'] = (2 * rod_m(P.SPAR_ROD_D, P.SPAR_ROD_LEN), xs + 2.0, -14.0)
-    hw['wing_pins (CFRP φ1.0 x2)'] = (2 * rod_m(P.PIN_D, P.PIN_LEN), P.WING_LE_X + P.PIN_FRAC * P.WING_ROOT_CHORD, -17.0)
-    hw['motor_peg (CFRP φ1.5)'] = (rod_m(P.MOTOR_PEG_D, P.MOTOR_PEG_LEN), P.MOTOR_PEG_X, P.MOTOR_PEG_Z)
-    hw['ht_pivot_pin (CFRP φ1.0)'] = (rod_m(P.HT_PIVOT_D, 12), D['HT_PIVOT_X'], 11.0)
-    hw[f'prop_pin (CFRP φ{P.PROP_PIN_D:g})'] = (rod_m(P.PROP_PIN_D, prop_pin_len()), D['RUBBER_FRONT_X'], 0.0)
     hw['wing_screws (M2x10 ナイロン x2)'] = (0.09, sum(D['SCREW_X']) / 2, -16.0)
     hw['ht_screw (M2x20 ナイロン) + シリコンチューブ'] = (0.10, P.HT_SCREW_X, 4.0)
     hw['rubber_motor'] = (rub.mass, (D['RUBBER_FRONT_X'] + P.MOTOR_PEG_X) / 2, P.MOTOR_PEG_Z / 2)
@@ -528,31 +520,67 @@ def powered_flight(rub, prop, m_g, S_mm2, polar, CL, h0=1.5, dt=0.05):
 # =====================================================================
 #  強度
 # =====================================================================
+def wing_moment_fn(L_half, b2):
+    """楕円揚力分布(片翼の揚力 L_half [N]、半幅 b2 [mm])の曲げモーメント M(y) [N·mm]"""
+    t = np.linspace(0.0, b2, 2001)
+    l = np.sqrt(np.clip(1 - (t / b2) ** 2, 0, None))
+    l *= L_half / np.trapezoid(l, t)
+
+    def M(y):
+        m = t >= y
+        return float(np.trapezoid(l[m] * (t[m] - y), t[m]))
+    return M
+
+
+def spar_section_c_over_I(w, h):
+    """桁の台形断面(下面の幅 w、深さ h、前縁側 SPAR_CHAMFER の斜面)の 下端までの距離 / 断面二次モーメント [1/mm³]"""
+    ys = np.linspace(0.0, h, 400)
+    width = w + P.SPAR_CHAMFER * (h - ys)          # y = 0 が下端
+    A = np.trapezoid(width, ys)
+    yc = np.trapezoid(width * ys, ys) / A
+    I = np.trapezoid(width * (ys - yc) ** 2, ys)
+    return yc / I
+
+
 def structure(R, rub):
     s = {}
     W = R['W']
     n_load = 8.0                                  # 射出直後の引き起こし・着地を見込んだ荷重倍数
     # 主翼付け根曲げ(楕円荷重: 片翼揚力の作用点 = 4b/(3π))
     b2 = P.WING_SPAN / 2
-    M_root = (n_load * W / 2) * (4 * b2 / (3 * math.pi)) / 1000      # N·m
-    Z = math.pi * (P.SPAR_ROD_D / 1000) ** 3 / 32
-    s['wing_root_moment_Nmm'] = M_root * 1000
-    s['spar_stress_MPa'] = M_root / Z / 1e6
-    s['spar_allow_MPa'] = 1200.0
-    # 差込部の面圧(ロッドが差込長さの 2/3 の偶力で支える)
-    F = M_root / (P.SPAR_SOCKET_LEN / 1000 * 2 / 3)
-    s['socket_bearing_MPa'] = F / (P.SPAR_ROD_D * 3.0) # 投影面積: 径 x 有効長 3 mm
+    M_of = wing_moment_fn(n_load * W / 2, b2)                      # 中心から y mm での曲げモーメント N·mm
+    s0 = D['S_ROOT']
+    s['wing_root_moment_Nmm'] = M_of(0.0)
+    # ジョイナー(付け根面で全モーメントを受ける。曲げは深さ方向)
+    M_j = M_of(s0)
+    s['joiner_stress_MPa'] = M_j / (P.JOINER_W * P.JOINER_H ** 2 / 6)
+    # 主桁(翼板を無視した台形断面だけで受けるとした安全側の値)。ジョイナーの穴の先から先端まで
+    s1 = s0 + P.JOINER_IN_WING + 5.0
+    worst, at = 0.0, s1
+    for y in np.linspace(s1, P.SPAR_END_S, 40):
+        u = (y - s1) / (P.SPAR_END_S - s1)
+        h = P.SPAR_H_ROOT + (P.SPAR_H_TIP - P.SPAR_H_ROOT) * u
+        w_ = P.SPAR_W_ROOT + (P.SPAR_W_TIP - P.SPAR_W_ROOT) * u
+        sig = M_of(y) * spar_section_c_over_I(w_, h)
+        if sig > worst:
+            worst, at = sig, y
+    s['spar_stress_MPa'], s['spar_stress_at'] = worst, at
+    # 差込部の面圧(ジョイナーが wing_center の穴の中で、差込長さの 2/3 の偶力で支える)
+    F = M_j / (P.SPAR_SOCKET_LEN * 2 / 3)
+    s['socket_bearing_MPa'] = F / (P.JOINER_W * 3.0)              # 投影面積: 幅 x 有効長 3 mm
     # ゴムの張力(巻き上げ時。経験的に 最大トルク / (0.35 x モーター束の半径) 程度)
     Qmax = rub.Q_max
     T_motor = rub.tension(Qmax)
     s['motor_tension_N'] = T_motor
-    # ゴム掛けピン(ハブの穴を横切る両端支持、中央に張力)とハブの当たり面の面圧
-    span = P.RUBBER_BORE_D + 0.6 + 1.0
-    s['pin_stress_MPa'] = (T_motor * span / 4 / 1000) / (math.pi * (P.PROP_PIN_D / 1000) ** 3 / 32) / 1e6
+    # ゴム掛けバー(ハブ前部の左右の溝で両端支持、中央に張力)。断面は 幅 W x 奥行き H の長円 ≒ 長方形の 0.85 倍
+    r_sp = P.PROP_HUB_D / 2 - P.PROP_SPINNER_T - P.FIT
+    span = P.RUBBER_BORE_D / 2 + 0.3 + r_sp                   # 左右の溝の中心間
+    Zb = 0.85 * P.PROP_BAR_W * P.PROP_BAR_H ** 2 / 6 * 1e-9
+    s['bar_stress_MPa'] = (T_motor * span / 4 / 1000) / Zb / 1e6
     r_i, r_o = P.RUBBER_BORE_D / 2, D['PLUG_BOSS_D'] / 2 - P.PLUG_BOSS_TIP_CH
     s['hub_face_MPa'] = T_motor / (math.pi * (r_o ** 2 - r_i ** 2))
     s['hub_fric'] = rub.hub_friction()
-    peg_span = P.MOTOR_PEG_LEN - 3.0          # 両側の穴の間(胴体の外に出た分を除く)
+    peg_span = 2 * PT_fus_half_width(P.MOTOR_PEG_X)  # 左右の胴体の穴の間(ハッチのフランジの支えは見込まない)
     Mp = T_motor * peg_span / 4 / 1000
     s['peg_stress_MPa'] = Mp / (math.pi * (P.MOTOR_PEG_D / 1000) ** 3 / 32) / 1e6
     s['peg_bearing_MPa'] = (T_motor / 2) / ((P.FUS_T_REAR + P.MOTOR_PEG_PAD_T) * P.MOTOR_PEG_D)
@@ -561,7 +589,7 @@ def structure(R, rub):
     Mh = Fs * P.LAUNCH_HOOK_DROP
     Zh = P.LAUNCH_HOOK_W * P.LAUNCH_HOOK_LEN ** 2 / 6
     s['hook_stress_MPa'] = Mh / Zh
-    s['resin_allow_MPa'] = 40.0
+    s['resin_allow_MPa'] = P.MAT_ALLOW
     # プロペラ羽根付け根の遠心応力(最大回転数)
     n = R['powered']['n_max']
     prop = R['prop']
@@ -583,7 +611,7 @@ def report(R):
     w = L.append
     rub, prop, pw = R['rubber'], R['prop'], R['powered']
     w('# 空力・重量・動力 計算結果(aero.py が自動生成)\n')
-    w(f'重量の出典: **{R["source"]}**  樹脂密度 {P.RESIN_DENSITY} g/cm³\n')
+    w(f'重量の出典: **{R["source"]}**  PLA 密度 {P.MAT_DENSITY} g/cm³(中実として計算)\n')
     w('## 1. 主要寸法\n')
     w('| 項目 | 値 | 根拠 |\n|---|---|---|')
     x_front = -(P.derived()['PROP_S'] + P.PROP_HUB_L / 2 + P.PROP_SPINNER_L - P.PROP_HUB_SPIGOT)
@@ -711,15 +739,16 @@ def report(R):
     w(f'## 7. 強度(荷重倍数 {s["n_load"]:.0f} G など)\n')
     w('| 箇所 | 値 | 許容の目安 |\n|---|---|---|')
     w(f'| 主翼付け根曲げ | {s["wing_root_moment_Nmm"]:.1f} N·mm | |')
-    w(f'| 主桁 CFRP φ{P.SPAR_ROD_D} 曲げ応力 | {s["spar_stress_MPa"]:.0f} MPa | {s["spar_allow_MPa"]:.0f} MPa |')
-    w(f'| 差込部の面圧 | {s["socket_bearing_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| 主翼ジョイナー {P.JOINER_W:g} x {P.JOINER_H:g} 曲げ(付け根面) | {s["joiner_stress_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| 主桁(台形断面のみ)曲げ 最大(中心から {s["spar_stress_at"]:.0f} mm) | {s["spar_stress_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| 差込部の面圧 | {s["socket_bearing_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
     w(f'| ゴム張力(推定、最大巻数) | {s["motor_tension_N"]:.1f} N | |')
-    w(f'| ゴム掛けピン CFRP φ{P.PROP_PIN_D:g} 曲げ | {s["pin_stress_MPa"]:.0f} MPa | 1200 MPa |')
-    w(f'| ハブの当たり面の面圧 | {s["hub_face_MPa"]:.2f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
-    w(f'| モーターペグ CFRP φ{P.MOTOR_PEG_D} 曲げ | {s["peg_stress_MPa"]:.0f} MPa | 1200 MPa |')
-    w(f'| ペグ穴の面圧 | {s["peg_bearing_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
-    w(f'| 射出フック根元(15 N) | {s["hook_stress_MPa"]:.1f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
-    w(f'| プロペラ遠心力 / 根元応力 | {s["prop_centrifugal_N"]:.2f} N / {s["prop_root_stress_MPa"]:.2f} MPa | 樹脂 {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| ゴム掛けバー(PLA {P.PROP_BAR_W:g} x {P.PROP_BAR_H:g})曲げ | {s["bar_stress_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| ハブの当たり面の面圧 | {s["hub_face_MPa"]:.2f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| モーターペグ(PLA φ{P.MOTOR_PEG_D:g})曲げ | {s["peg_stress_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| ペグ穴の面圧 | {s["peg_bearing_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| 射出フック根元(15 N) | {s["hook_stress_MPa"]:.1f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
+    w(f'| プロペラ遠心力 / 根元応力 | {s["prop_centrifugal_N"]:.2f} N / {s["prop_root_stress_MPa"]:.2f} MPa | PLA {s["resin_allow_MPa"]:.0f} MPa |')
     w('')
     return '\n'.join(L)
 

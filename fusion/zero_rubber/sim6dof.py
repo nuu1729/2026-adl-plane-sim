@@ -140,12 +140,6 @@ class Airplane:
             items.append((d['mass_g'] * s, np.array(d['cg']), np.array(d['inertia_gmm2']) * s))
         for name, (m, x, z) in aero.hardware(self.rub).items():
             I = np.zeros((3, 3))
-            if name.startswith('spar_rods'):
-                for sy in (+1, -1):        # 左右 2 本(y = 1〜121 の棒)
-                    L = P.SPAR_ROD_LEN
-                    items.append((m / 2, np.array([x, sy * (1 + L / 2), z]), np.diag([0, 0, 0.0]) +
-                                  np.diag([m / 2 * L * L / 12, 0, m / 2 * L * L / 12])))
-                continue
             if name == 'rubber_motor':
                 L = PT.D['MOTOR_HOOK_DIST']
                 I = np.diag([0, m * L * L / 12, m * L * L / 12])
@@ -167,7 +161,7 @@ class Airplane:
         self.I_inv = np.linalg.inv(self.I)
         # プロペラ(+スピナー)の回転軸まわりの慣性
         t = PT.FWD
-        Ip = sum(t @ np.array(mp['parts'][k]['inertia_gmm2']) @ t for k in ('propeller', 'spinner'))
+        Ip = sum(t @ np.array(mp['parts'][k]['inertia_gmm2']) @ t for k in ('propeller', 'spinner', 'rubber_bar') if k in mp['parts'])
         self.Ip = Ip * 1e-9
 
     def to_body(self, p_cad):
