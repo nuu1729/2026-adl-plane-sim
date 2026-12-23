@@ -228,6 +228,11 @@ def fuselage_parts():
     # 後部シェルへつなぐ帯(分割面の後ろ 1.5 mm で外皮からスリーブ内面まで)
     bridge = (outer - s_in) ^ box(sp, sp + 1.5, -50, 50, -50, 50)
     rear += sleeve + bridge
+    # 回り止めキー(上下)。スリーブの内面から胴体の外面まで(外皮と面一)。前部胴体の後ろ端に、後ろが開いた切欠きで受ける
+    kw, kl = P.SLEEVE_KEY_W, P.SLEEVE_KEY_LEN
+    for z0, z1 in ((0.0, 40.0), (-40.0, 0.0)):
+        rear += (box(sp - kl, sp + 0.5, -kw / 2, kw / 2, z0, z1) ^ outer) - s_in
+        front -= box(sp - kl - P.FIT, sp + 1.0, -kw / 2 - P.FIT, kw / 2 + P.FIT, z0, z1) ^ fus_outer(0.6)
     a_s = fus_dims(sp)[0] - P.FUS_T_FRONT - P.FIT
     for sgn in (-1, 1):
         yc = sgn * (a_s + P.DETENT_H - P.DETENT_R)

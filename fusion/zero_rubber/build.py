@@ -146,14 +146,14 @@ def part_specs():
     """部品ごとの役割・主要寸法・肉厚(params から)"""
     D = P.derived()
     return {
-        'fuselage_front': ('前部胴体 + 主翼中央部(一体)。ゴム室前半・キャノピー・クリック受け穴・射出フック(機首下面)・'
+        'fuselage_front': ('前部胴体 + 主翼中央部(一体)。ゴム室前半・キャノピー・クリック受け穴・後ろ端の上下に回り止めキーの切欠き・射出フック(機首下面)・'
                            '主翼中央部(左右のジョイナーの角穴、中央キール、前縁フェアリング)',
                            f'長さ {P.FUS_SPLIT_X:.0f}、最大幅 {2 * 13.6:.1f}、高さ(キャノピー込み) 34.5、'
                            f'主翼中央部 翼幅 {2 * P.WING_ROOT_Y:.0f} x 翼弦 {P.WING_ROOT_CHORD:.0f}',
                            f'外皮 {P.FUS_T_FRONT}、中央部の翼板 {P.CENTER_T}・側壁 {P.CENTER_WALL_T}・キール {P.KEEL_W}、'
                            f'ジョイナー穴 {P.JOINER_W + 2 * P.PIN_FIT:.1f} 角 x 深さ {P.SPAR_SOCKET_LEN:g}'),
-        'fuselage_rear': ('後部胴体 + 水平尾翼 + 垂直尾翼(一体)。ゴム室後半・モーターペグ穴(側面)・ハッチ開口・背びれ・尾翼の付け根の補強(すみ肉・リブ・内張り)',
-                          f'長さ {P.FUS_LEN - P.FUS_SPLIT_X:.0f} + 差込スリーブ {P.SLEEVE_LEN:.0f}、'
+        'fuselage_rear': ('後部胴体 + 水平尾翼 + 垂直尾翼(一体)。差込スリーブ(上下に回り止めキー)・ゴム室後半・モーターペグ穴(側面)・ハッチ開口・背びれ・尾翼の付け根の補強(すみ肉・リブ・内張り)',
+                          f'長さ {P.FUS_LEN - P.FUS_SPLIT_X:.0f} + 差込スリーブ {P.SLEEVE_LEN:.0f}(キー 幅 {P.SLEEVE_KEY_W:g} x 長さ {P.SLEEVE_KEY_LEN:g})、'
                           f'水平尾翼 翼幅 {P.HT_SPAN:.0f} x 中心翼弦 {P.HT_ROOT_CHORD:.0f}(取付角 {P.HT_INCIDENCE_DEG}° 固定)、'
                           f'垂直尾翼 高さ {P.VT_HEIGHT:.0f}',
                           f'外皮 {P.FUS_T_REAR}、スリーブ {P.SLEEVE_T}、尾翼板 {P.HT_T}、背びれ {P.HT_KEEL_W}、'
